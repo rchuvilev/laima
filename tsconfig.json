@@ -2,10 +2,11 @@
   "compilerOptions": {
     "lib": ["ESNext"],
     "target": "ESNext",
-    "module": "ESNext",
+    "module": "Preserve",
     "moduleResolution": "bundler",
     "moduleDetection": "force",
-    "types": ["bun"],
+    "types": ["bun", "node"],
+    "allowImportingTsExtensions": true,
     "allowJs": false,
     "strict": true,
     "noUncheckedIndexedAccess": true,
