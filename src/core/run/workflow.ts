@@ -23,6 +23,7 @@ export interface WorkflowOptions {
   dryRun?: boolean;
   continueOnError?: boolean;
   allowCandidate?: boolean;
+  allowScript?: boolean;
   confirmReplace?: boolean;
   signal?: AbortSignal;
   onEvent?: (e: LaimaEvent) => void;
@@ -106,6 +107,7 @@ export async function runWorkflow(opts: WorkflowOptions): Promise<WorkflowResult
         dryRun: opts.dryRun ?? false,
         onlyOutdated: opts.onlyOutdated ?? false,
         allowCandidate: opts.allowCandidate ?? false,
+        allowScript: opts.allowScript ?? false,
         confirmReplace: opts.confirmReplace ?? false,
       });
       outcomes.push({

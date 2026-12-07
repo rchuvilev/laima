@@ -96,6 +96,11 @@ version is refused so a model cannot change underneath you.
 | `model list` | Model variants and installation state |
 | `model plan-install` | Errors rather than fabricating a plan — see docs/STATUS.md |
 
+### transport
+| Command | Purpose |
+|---|---|
+| `request` | Long-lived JSONL transport used by the GUI. See below. |
+
 ### execution
 | Command | Purpose |
 |---|---|
@@ -118,6 +123,11 @@ version is refused so a model cannot change underneath you.
   previous outputs still exist.
 - `--allow-candidate` permits recipes with no qualification evidence. Off by
   default, deliberately.
+- `--allow-script` permits a script step to execute code from the project. Off
+  by default, and never persisted: a `project.json` is untrusted data, so
+  opening one must not be enough to run the code it names. The script must
+  also resolve inside the project root, which is enforced separately and
+  cannot be waived by this flag.
 - `--confirm-replace` is required by the `replace-confirmed` collision policy.
   There is no default overwrite path anywhere in laima.
 
@@ -131,3 +141,50 @@ laima run --project ./demo --outdated --format jsonl --non-interactive
 laima infer --input ./texts --output ./chunks --target chunk \
             --recipe builtin-chunk-text --recipe-version 1.0.0
 ```
+
+## `laima request` — the GUI transport
+
+```sh
+laima request --stdin --format jsonl
+```
+
+One long-lived process; one JSON object per line on stdin. Every request is
+dispatched through the **same router and the same command objects** as the
+public CLI — this is a framing layer, not a second implementation. The design
+and its reasoning are in [adr/0003-gui-transport.md](adr/0003-gui-transport.md).
+
+Requests:
+
+```jsonl
+{"id":"q1","argv":["project","inspect","--project","/path with spaces"]}
+{"id":"q2","cancel":"q1"}
+```
+
+- `argv` is an **array of strings**, never a command string. Nothing is parsed
+  by a shell at any point, so a path containing `; rm -rf /` is just a path.
+- `id` is echoed on every reply so concurrent callers can correlate. It is
+  optional; one is generated if absent.
+- Global flags work inside `argv` exactly as on the command line, including
+  `--version`, `--help` and `--yes`.
+- `--non-interactive` is forced: the transport owns stdin, so a prompt could
+  never be answered. A missing approval is an error, as C03 requires.
+
+Replies, for each request id:
+
+```jsonl
+{"v":1,"requestId":"q1","seq":1,"ts":"…","event":"request.accepted","data":{"argv":[…]}}
+{"v":1,"requestId":"q1","seq":2,"ts":"…","event":"run.started","runId":"…","data":{…}}
+{"v":1,"requestId":"q1","seq":3,"ts":"…","event":"request.result","data":{…}}
+```
+
+`request.accepted` is always `seq` 1. Exactly one terminal event
+(`request.result` or `request.error`) is emitted per request, including for a
+line that failed validation — a rejected request answered under a different id
+would leave the caller waiting forever.
+
+Requests run one at a time, but stdin keeps being read while one is in flight,
+so a `cancel` arrives and takes effect during a long run.
+
+Refused on purpose: a request whose argv starts with `request` (no nested
+transports), and any `--format` other than `jsonl` (one envelope cannot
+describe a stream of requests).

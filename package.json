@@ -6,21 +6,36 @@
   "license": "MIT",
   "type": "module",
   "module": "src/cli/index.ts",
-  "bin": { "laima": "./src/cli/index.ts" },
+  "bin": {
+    "laima": "./src/cli/index.ts"
+  },
   "scripts": {
+    "dev": "npm run dev:ui",
     "dev:cli": "bun run src/cli/index.ts",
-    "typecheck": "./node_modules/.bin/tsc --noEmit",
+    "dev:ui": "npm run build:ui && neu run",
+    "typecheck": "./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/tsc -p src/ui --noEmit",
     "test": "bun test tests/unit tests/contract",
     "test:integration": "bun test tests/integration",
     "test:all": "bun test tests",
     "build:cli": "bun build --compile --minify src/cli/index.ts --outfile dist/laima",
+    "build:ui": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm",
+    "build:ui:prod": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm --minify",
+    "package": "npm run build:cli && npm run build:ui:prod && neu build --release",
     "smoke": "sh scripts/smoke.sh",
     "check:traceability": "sh scripts/check-traceability.sh",
-    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke"
+    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "typescript": "5.9.3"
   },
-  "engines": { "bun": ">=1.2.0" }
+  "engines": {
+    "bun": ">=1.2.0"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
 }

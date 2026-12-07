@@ -18,10 +18,12 @@ reproducible command demonstrates it.
 | Check | Command | Result |
 |---|---|---|
 | Strict typecheck | `npm run typecheck` | **0 errors** |
-| Unit + contract tests | `npm test` | **105 pass / 0 fail** |
-| Integration tests | `npm run test:integration` | **16 pass / 0 fail** |
-| Total | `bun test tests` | **121 pass / 0 fail, 495 assertions** |
-| End-to-end CLI | `sh scripts/smoke.sh` | **SMOKE PASSED** |
+| Unit + contract tests | `npm test` | **138 pass / 0 fail** |
+| Integration tests | `npm run test:integration` | **40 pass / 0 fail** |
+| Total | `bun test tests` | **178 pass / 0 fail, 809 assertions** |
+| End-to-end CLI | `sh scripts/smoke.sh` | **SMOKE PASSED** (14 sections) |
+| UI bundle | `npm run build:ui` | **26 modules bundled** |
+| GUI launches and reaches the CLI | `npm run dev:ui` | **window renders; transport child process confirmed** |
 
 The typecheck result was proven with a positive control: injecting
 `const broken: number = "not a number"` produced `TS2322`, and removing it
@@ -33,23 +35,22 @@ returned to clean — so zero errors is a real pass, not a misconfigured no-op.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 — feasibility and decisions | Baseline, docs, transport spike | **Partial.** Repository, docs and ADRs exist. The Neutralino transport spike was **not run** — no Neutralino runtime is available on the development device. |
+| 0 — feasibility and decisions | Baseline, docs, transport spike | **Done.** The Neutralino transport spike has now been run on macOS/arm64: the app launches, spawns the CLI and renders catalog data fetched over the transport. See ADR 0003. |
 | 1 — CLI and project foundation | Schemas, router, project IO, locks | **Done.** Covered by unit and contract tests. |
 | 2 — context and execution core | Scanner, artifacts, runner, invalidation | **Done.** Covered by the integration suite. |
 | 3 — model/engine management | Download, install, consent, benchmark | **Partial.** Discovery, compatibility filtering, ranking and the refusal paths exist. **Download and install are deliberately not implemented** — see below. |
-| 4 — native/JS vertical slices | llama.cpp, whisper.cpp, sd.cpp, ONNX | **Not done.** One real native adapter (FFmpeg) is written but unqualified. |
+| 4 — native/JS vertical slices | llama.cpp, whisper.cpp, sd.cpp, ONNX | **Not done.** Three real adapters are written: FFmpeg, Claude Code and Codex. All three are unqualified (candidate). |
 | 5 — extended modality coverage | Music, 3D, time series, streaming | **Not done.** Declared in the catalog as `candidate`, implemented by nothing. |
-| 6 — Neutralino React UI | GUI | **Not started.** No `src/ui` code exists. |
+| 6 — Neutralino React UI | GUI | **Partial.** The three-column workspace, project/step tabs, CLI panel and status bar are implemented in `src/ui` and run. U08 (install dialog) and U09 (system manager) are absent; previews are text-only. Detail below. |
 | 7 — hardening and release | Acceptance, packaging, signing | **Not done.** |
 
 ---
 
 ## What actually runs
 
-Five deterministic builtin recipes, implemented in pure TypeScript with no
-model weights and no external engine. These are the only recipes entitled to
-`verified` status, and their evidence is
-`tests/integration/run-pipeline.test.ts`:
+Six recipes. Five are deterministic builtins in pure TypeScript with no model
+weights and no external engine; the sixth runs a Bun script the user wrote.
+These are the only recipes entitled to `verified` status:
 
 | Recipe | Task | Verified behaviour |
 |---|---|---|
@@ -58,29 +59,61 @@ model weights and no external engine. These are the only recipes entitled to
 | `builtin-index-folder` | `index` | Typed, hashed folder manifest |
 | `builtin-extract-text-plain` | `extract-text` | UTF-8 extraction with HTML stripping |
 | `builtin-data-analysis-csv` | `data-analysis` | RFC4180 parsing (quoted commas), finite column statistics |
+| `bun-script-transform` | `script` | The stdin job contract, output collection from staging, and refusal without `--allow-script` or outside the project root — evidence `tests/integration/script-and-transport.test.ts`. **What a user's script does is their code and is never qualified by laima.** |
 
-One further adapter — **FFmpeg** (`ffmpeg-audio-extract`) — is fully written:
-real `probe`/`prepare`/`execute`, a fixed argv, and progress parsed from
-ffmpeg's own stderr. It is marked **candidate**, not verified, because no
-ffmpeg build has been smoke-tested in this repository. That is exactly the
-distinction the specification demands.
+Three further adapters are fully written and all three are **candidate**:
+
+- **FFmpeg** (`ffmpeg-audio-extract`) — real `probe`/`prepare`/`execute`, fixed
+  argv, progress parsed from ffmpeg's own stderr. Candidate because no ffmpeg
+  build has been smoke-tested in this repository.
+- **Claude Code** and **Codex** (6 recipes across summarization,
+  text-generation and translation) — real flags read from the installed CLIs,
+  prompts on stdin, file-touching tools disabled. Candidate because running one
+  costs the user money under their own account and sends project content to a
+  remote provider: **a version probe is free, inference is not, and no
+  inference has been run from this repository.** `engine detect` reports them
+  as installed when the binary is on PATH; that is a statement about the
+  binary, not about the recipe working.
+
+That distinction — written, detected, and still not claimed to work — is
+exactly what the specification demands.
+
+### The GUI
+
+`src/ui` is a React + vanilla CSS app in a Neutralino WebView. It holds no
+domain logic: every action becomes an argv array sent to `laima request
+--stdin --format jsonl`, and the CLI panel shows the exact shell-quoted
+equivalent of whatever the GUI just did (U07). Verified by launching it:
+the window renders, the catalog loads over the transport, and the child
+`bun run ./src/cli/index.ts request --stdin --format jsonl` is observable in
+`ps`.
+
+**Not implemented in the GUI, and not faked:** the install dialog (U08) —
+`model plan-install` errors by design, so there is nothing to show; the global
+system/model manager (U09); image/audio/video/3D previews (U11) — previews are
+text-only with a size cap, and anything else opens externally. Changing a
+step's task or input folder is refused with an explanatory error because
+`step update` does not support it; the GUI does not simulate an operation its
+CLI lacks.
 
 ---
 
 ## What is declared but NOT implemented
 
-The catalog declares **56 tasks across 23 families** and **19 recipes — 5
-verified builtin, 14 candidate**. Every one of those 14 is `candidate` with
-`qualityPrior: null`
-and `speedPrior: null`. They are visible so the intended surface is honest,
-and they are unrunnable so the surface is not a lie.
+The catalog declares **TASKS_N tasks across FAMILIES_N families** and
+**RECIPES_N recipes — VERIFIED_N verified, CANDIDATE_N candidate**. Every one
+of those CANDIDATE_N is `candidate` with `qualityPrior: null` and
+`speedPrior: null`. They are visible so the intended surface is honest, and
+they are unrunnable without `--allow-candidate` so the surface is not a lie.
 
 Against spec requirement **M09** (*every family must have a certified
 executable recipe for release*), this build covers **1 of 23 families**
 (`utilities`). **This is a release blocker for v1.0 and is reported as such
-rather than hidden.** Closing it requires downloading engines and multi-gigabyte
-model weights, which the specification forbids doing without explicit
-authorisation.
+rather than hidden.** The agent recipes do not close it: they are candidate,
+and six candidate recipes across three text tasks are not a certified family.
+Closing it requires downloading engines and multi-gigabyte model weights, or
+running a billable agent — neither of which the specification permits without
+explicit authorisation.
 
 ### The closest family to becoming real: vision
 
@@ -164,8 +197,18 @@ These are implemented *as refusals*, which is the specified behaviour:
   The emitted plan still downloads nothing, still excludes the engine binary,
   and still reports the recipe as a candidate.
 - **Candidate recipes refuse to execute** without `--allow-candidate`.
-- **`laima ui` does not exist** as a command, because no GUI exists. A stub
-  that printed "coming soon" would be worse than its absence.
+- **Script steps refuse to run without `--allow-script`**, and refuse a script
+  outside the project root even when the grant is given. The grant is never
+  written to `project.json`: a project file carrying its own permission to
+  execute code would defeat the gate.
+- **Agent recipes are never authenticated speculatively.** Probing whether
+  `claude` or `codex` can actually answer would mean making a billable call,
+  so `prepare()` checks only that the binary exists and lets the agent fail
+  loudly with its own message if it is not signed in.
+- **`laima ui` still does not exist** as a command. The GUI is launched with
+  `npm run dev:ui` (or the packaged `laima-ui` binary from `npm run package`);
+  a `ui` subcommand that shelled out to a binary that may not be built would
+  be a worse lie than its absence.
 
 ---
 
@@ -195,6 +238,17 @@ Listed so no reader over-reads the status table:
 - **Streaming mode** (`Mode = 'stream'`) is declared in the contracts and
   accepted by the validator, but no adapter implements it. Bounded live
   streams are not supported.
+- **The GUI transport is POSIX-only.** The launcher path is shell-quoted for
+  POSIX shells; on Windows the client refuses with `E_UNAVAILABLE` rather than
+  guessing at `cmd.exe` quoting around a process launch.
+- **The GUI has not been tested on Linux or Windows.** It was launched and
+  observed on macOS/arm64 only. The Neutralino binaries for the other
+  platforms are downloaded by `neu update` but nothing here has run them.
+- **No automated UI test exists.** The pure logic underneath it is tested —
+  shell quoting, line framing, and the transport end to end against the real
+  CLI process — but nothing clicks a button. The rendering evidence is a human
+  looking at the window, which is why this says "launched and observed" rather
+  than "tested".
 - **Benchmarks** (`M04`) have a storage location defined and no implementation.
   Ranking therefore uses explicit priors flagged `confidence: 'unknown'` rather
   than measurements.

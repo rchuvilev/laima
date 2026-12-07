@@ -20,5 +20,8 @@
     "isolatedModules": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "tests", "scripts"]
+  // src/ui is checked by its own tsconfig: it targets the DOM and uses JSX,
+  // neither of which belongs in the CLI's compilation unit.
+  "include": ["src", "tests", "scripts"],
+  "exclude": ["node_modules", "src/ui"]
 }

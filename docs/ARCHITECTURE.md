@@ -3,8 +3,9 @@
 ## Layering
 
 ```
-(future) React + vanilla CSS in a Neutralino WebView
-        | spawns the real CLI; JSON in, JSONL out
+src/ui/       React + vanilla CSS in a Neutralino WebView
+        | ONE child process: `laima request --stdin --format jsonl`
+        | requests are argv ARRAYS sent as JSON on stdin; events come back as JSONL
         v
 src/cli/      argument parsing, envelope/event output, command router
         | typed use cases, no business logic in the CLI layer
@@ -16,8 +17,10 @@ native engines + local models + the filesystem
 ```
 
 `src/contracts/` is imported by everything and imports nothing from `core` or
-`cli`. `core` never imports `cli`. A future `ui` would import **only**
-`contracts` (serialisable shapes) and talk to the CLI as a subprocess.
+`cli`. `core` never imports `cli`. `ui` imports **only** `contracts`
+(serialisable shapes plus the shared JSONL framing) and talks to the CLI as a
+subprocess — it has no path to `core` at all, so it cannot grow a second
+implementation of selection, persistence or execution even by accident.
 
 ## Module map
 
@@ -38,6 +41,12 @@ native engines + local models + the filesystem
 | `core/engines/` | Adapter contract + the builtin and FFmpeg adapters |
 | `core/run/` | Event emitter, fingerprint, run store, runner, workflow |
 | `core/artifact/store.ts` | Staging, validation, publication, manifests |
+| `core/engines/bun-script.ts` | User-supplied Bun scripts, behind a trust grant |
+| `core/engines/agent.ts` | Claude Code and Codex driven as text-to-text models |
+| `contracts/jsonl.ts` | Line framing shared by the CLI reader and the WebView |
+| `cli/commands/request.ts` | The GUI transport — framing only, same router |
+| `ui/shared/cli/` | argv builders, shell quoting for display, the transport client |
+| `ui/widgets/` | project-tabs · step-tabs · input/inference/output panels · cli-panel · status-bar |
 
 ## Properties enforced in code
 
@@ -52,6 +61,22 @@ their nearest existing ancestor. Tested including the prefix trap
 `runProcess` takes `string[]` and never sets Bun's `shell` option. Adapters map
 validated parameters onto fixed argv positions. Environment is an explicit
 allowlist, so tokens and API keys are not forwarded to engines.
+
+This holds across the GUI boundary too, which is where it is hardest.
+Neutralino's `os.spawnProcess` takes a *string*, so the transport is designed
+around that: the command string is **constant**
+(`<quoted trusted launcher> request --stdin --format jsonl`) and every
+user-controlled value travels afterwards as JSON on stdin. The UI's `shellJoin`
+exists only to quote the trusted launcher path and to render the copyable
+command the spec requires — never to build something that is executed with user
+data in it. See [adr/0003-gui-transport.md](adr/0003-gui-transport.md).
+
+### Executing the user's own code
+`bun-script` is the one adapter that runs code laima did not write, so it has
+two independent gates: `--allow-script` must be passed (and is never persisted
+to `project.json`, which is untrusted data), and the script must resolve inside
+the project root through the same `resolveWithin` used everywhere else. Both
+are tested, including the symlink and `../` escapes with the grant given.
 
 ### Pipe deadlock avoidance
 stdout and stderr are drained **concurrently** with `Promise.all`. Draining

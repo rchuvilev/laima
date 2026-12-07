@@ -29,6 +29,7 @@ export const runCommand: CommandDef = {
     'dry-run': { type: 'boolean', describe: 'Resolve the plan and report blockers without writing or downloading anything', default: false },
     'continue-on-error': { type: 'boolean', describe: 'Keep going after a failure instead of failing fast', default: false },
     'allow-candidate': { type: 'boolean', describe: 'Permit recipes that have no qualification evidence (at your own risk)', default: false },
+    'allow-script': { type: 'boolean', describe: 'Permit script steps to execute code from this project (review it first)', default: false },
     'confirm-replace': { type: 'boolean', describe: 'Explicitly confirm overwriting outputs when collision is replace-confirmed', default: false },
   },
   async run(ctx) {
@@ -49,6 +50,7 @@ export const runCommand: CommandDef = {
       dryRun: bool(args, 'dry-run'),
       continueOnError: bool(args, 'continue-on-error'),
       allowCandidate: bool(args, 'allow-candidate'),
+      allowScript: bool(args, 'allow-script'),
       confirmReplace: bool(args, 'confirm-replace'),
       signal: ctx.signal,
       onEvent: (e) => ctx.out.event(e),
@@ -267,6 +269,7 @@ export const inferCommand: CommandDef = {
     exclude: { type: 'string[]', describe: 'Exclude glob(s)', placeholder: 'glob' },
     recursive: { type: 'boolean', describe: 'Recurse into subdirectories', default: false },
     'allow-candidate': { type: 'boolean', describe: 'Permit unqualified recipes', default: false },
+    'allow-script': { type: 'boolean', describe: 'Permit script steps to execute code from this project (review it first)', default: false },
   },
   async run(ctx) {
     const args = parseArgs(ctx.argv, this.flags!);
@@ -322,6 +325,7 @@ export const inferCommand: CommandDef = {
     const result = await rw({
       project: saved, layout,
       allowCandidate: bool(args, 'allow-candidate'),
+      allowScript: bool(args, 'allow-script'),
       signal: ctx.signal,
       onEvent: (e) => ctx.out.event(e),
     });

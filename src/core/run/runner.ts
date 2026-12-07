@@ -23,6 +23,8 @@ import { rankRecipes } from '../ranking/rank.ts';
 // Adapter modules self-register on import.
 import '../engines/builtin.ts';
 import '../engines/ffmpeg.ts';
+import '../engines/bun-script.ts';
+import '../engines/agent.ts';
 
 export interface RunStepOptions {
   project: Project;
@@ -36,6 +38,11 @@ export interface RunStepOptions {
   confirmReplace?: boolean;
   /** Allow candidate (unqualified) recipes to execute. Off by default. */
   allowCandidate?: boolean;
+  /**
+   * Explicit trust grant required before any adapter executes user-supplied
+   * code (`--allow-script`). Off by default.
+   */
+  allowScript?: boolean;
 }
 
 export interface RunStepResult {
@@ -330,6 +337,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
       events: emitter,
       signal: controller.signal,
       projectRoot: layout.root,
+      allowScript: opts.allowScript ?? false,
     };
   }
 }

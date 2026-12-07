@@ -6,11 +6,12 @@ authoritative interface.
 
 > **Status: v0.1.0 — a working foundation, not v1.0.**
 > The CLI, project model, context scanner, run engine, artifact pipeline,
-> catalog and ranking are implemented and tested. **No third-party inference
-> engine is qualified yet**, so only the deterministic builtin recipes actually
-> run on this build. See [docs/STATUS.md](docs/STATUS.md) for the exact,
-> measured scope — it lists what is done, what is partial and what is absent,
-> with no capability claimed that has not been demonstrated.
+> catalog, ranking and a Neutralino/React GUI are implemented and tested.
+> **No third-party inference engine is qualified yet**, so only the
+> deterministic builtin recipes and your own Bun scripts actually run on this
+> build. See [docs/STATUS.md](docs/STATUS.md) for the exact, measured scope —
+> it lists what is done, what is partial and what is absent, with no capability
+> claimed that has not been demonstrated.
 
 ## Why the "candidate" wording matters
 
@@ -35,6 +36,10 @@ prose:
 git clone https://github.com/rchuvilev/laima.git
 cd laima
 npm install          # see docs/STATUS.md for why npm and not bun install
+
+# For the GUI only: fetch the Neutralino binaries and client library.
+# They are not vendored; `neu` comes from `npm i -g @neutralinojs/neu`.
+neu update
 ```
 
 ## Quickstart
@@ -69,16 +74,69 @@ Every command accepts `--format json` (exactly one envelope on stdout) or
 `--format jsonl` (one event per line). Diagnostics always go to stderr, so
 stdout stays machine-parseable.
 
+## The GUI
+
+```sh
+npm run dev:ui     # builds the bundle and launches the Neutralino window
+npm run package    # compiled CLI + minified UI + a native app bundle
+```
+
+Three columns — Input, Inference, Output — with project tabs above and the
+ordered steps below. It holds **no domain logic**: every action becomes an argv
+array sent to one long-lived `laima request --stdin --format jsonl` child
+process, and the panel at the bottom shows the exact shell-quoted command
+equivalent to whatever you just did, ready to copy. If something cannot be
+expressed as a real command, the GUI says so instead of simulating it.
+
+That design is also what keeps it safe. `os.spawnProcess` takes a *string*, so
+the command string is constant and every path, glob and instruction travels
+afterwards as JSON on stdin — there is no code path from what you type into
+something a shell parses. See
+[docs/adr/0003-gui-transport.md](docs/adr/0003-gui-transport.md).
+
+## Steps that run your own code, and agents as models
+
+A step is a task plus a recipe, which is already enough to express both:
+
+```sh
+# A Bun script you wrote processes the input.
+$L step add --project ./demo --id upper --task script \
+    --input context/source --output context/upper \
+    --recipe bun-script-transform --recipe-version 1.0.0
+$L step update --project ./demo --id upper --parameters '{"script":"scripts/upper.ts"}'
+$L run --project ./demo --step upper --allow-script
+```
+
+The script gets one JSON job on stdin (`inputs`, `upstream`, `outputDir`,
+`parameters`, `instructions`, `mode`) and writes into the directory it is
+handed. It needs `--allow-script` every time — a project file is untrusted
+data, so opening one never grants permission to run the code it names — and it
+must live inside the project root, which no flag can waive.
+
+Claude Code and Codex are registered as engines, so they rank as models for the
+text tasks:
+
+```sh
+$L model recommend --task summarization --format json | jq '.data.ranked[].recipeId'
+```
+
+They are **candidate**: running one costs money under your own account and
+sends project content to its provider. laima detects the binaries and will
+attempt them with `--allow-candidate`, but nothing here claims they work —
+no inference has ever been run from this repository.
+
 ## Verify it yourself
 
 ```sh
-npm run typecheck          # strict TS, zero errors
+npm run typecheck          # strict TS (CLI and UI), zero errors
 npm test                   # unit + contract
-npm run test:integration   # real runner against the real filesystem
+npm run test:integration   # real runner and real CLI processes
 sh scripts/smoke.sh        # end-to-end against the real CLI
+npm run verify             # all of the above + traceability + the UI bundle
 ```
 
-Measured on the development machine: **121 tests / 495 assertions, 0 failures.**
+Measured on the development machine: **178 tests / 809 assertions, 0 failures**,
+and `SMOKE PASSED` across 14 sections.
 
 ## Documentation
 
@@ -88,6 +146,7 @@ Measured on the development machine: **121 tests / 495 assertions, 0 failures.**
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layering, data flow and the rules each layer enforces |
 | [docs/CLI.md](docs/CLI.md) | Command reference, exit codes, envelope and event formats |
 | [docs/traceability.md](docs/traceability.md) | Every requirement ID → implementation → test → status |
+| [docs/adr/](docs/adr/) | Decisions and the options rejected — including the GUI transport and the script/agent trust model |
 | [docs/spec/INDEX.md](docs/spec/INDEX.md) | The original v1.0 specification pack this implements, in its prescribed reading order |
 
 ## Design rules
@@ -103,6 +162,9 @@ Measured on the development machine: **121 tests / 495 assertions, 0 failures.**
 - **Fingerprints over timestamps.** Reuse is decided by hashing file content,
   configuration, recipe, engine version and resolved parameters — a touched
   file with identical bytes does not invalidate downstream work.
+- **The GUI is a client, not a peer.** It imports only `contracts/` and reaches
+  the domain exclusively by running the CLI. A contract test enforces the
+  import direction so it cannot quietly grow its own copy of the logic.
 - **No mandatory daemon, database, Docker, Python or Node.**
 
 ## Licence

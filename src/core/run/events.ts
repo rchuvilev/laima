@@ -1,6 +1,10 @@
 import type { LaimaEvent, EventName } from '../../contracts/types.ts';
 import { TERMINAL_EVENTS } from '../../contracts/types.ts';
 
+// Line framing lives in contracts/ so the WebView transport and this engine
+// frame the stream identically. Re-exported here for existing importers.
+export { JsonlParser, LineSplitter } from '../../contracts/jsonl.ts';
+
 /**
  * Event emitter for the JSONL protocol (ARCHITECTURE.md §4).
  *
@@ -63,55 +67,3 @@ export class EventEmitter {
   }
 }
 
-/**
- * Incremental JSONL parser. Chunks arrive at arbitrary byte boundaries — in
- * the middle of a line AND in the middle of a multi-byte character — so the
- * decoder is kept in streaming mode and partial lines are buffered.
- *
- * A malformed line is reported, not silently dropped: a stream that cannot be
- * parsed is a failure, not an empty success.
- */
-export class JsonlParser {
-  private buffer = '';
-  private readonly decoder = new TextDecoder('utf-8');
-  readonly malformed: string[] = [];
-
-  push(chunk: Uint8Array | string): LaimaEvent[] {
-    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
-    const out: LaimaEvent[] = [];
-    let newline = this.buffer.indexOf('\n');
-    while (newline >= 0) {
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line.length > 0) {
-        const parsed = this.parseLine(line);
-        if (parsed) out.push(parsed);
-      }
-      newline = this.buffer.indexOf('\n');
-    }
-    return out;
-  }
-
-  /** Call at end-of-stream to flush a final line without a trailing newline. */
-  flush(): LaimaEvent[] {
-    const tail = (this.buffer + this.decoder.decode()).trim();
-    this.buffer = '';
-    if (tail.length === 0) return [];
-    const parsed = this.parseLine(tail);
-    return parsed ? [parsed] : [];
-  }
-
-  private parseLine(line: string): LaimaEvent | null {
-    try {
-      const value = JSON.parse(line) as LaimaEvent;
-      if (value && typeof value === 'object' && typeof value.event === 'string' && typeof value.seq === 'number') {
-        return value;
-      }
-      this.malformed.push(line);
-      return null;
-    } catch {
-      this.malformed.push(line);
-      return null;
-    }
-  }
-}

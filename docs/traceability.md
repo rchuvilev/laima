@@ -22,19 +22,25 @@ A requirement is never marked DONE on the strength of prose alone.
 
 ## Product: UI (U)
 
-| ID | Status |
-|---|---|
-| U01 | **NOT DONE** — project/step tabs need the GUI |
-| U02 | **NOT DONE** — three-column resizable workspace needs the GUI |
-| U03 | **PARTIAL** — the input model (type, folder, inventory, globs, recursion, mode, roles, validation) is implemented in `context/scanner.ts` and exposed by `context scan`; only its rendering is missing |
-| U04 | **PARTIAL** — target/modality/ranked recipes/installation state/ranking explanation are implemented and exposed by `model recommend`; only its rendering is missing |
-| U05 | **PARTIAL** — directory, formats, collision policy, expected vs actual artifacts are implemented in `artifact/store.ts` and exposed by `artifact list`; only its rendering is missing |
-| U06 | **PARTIAL** — run step/all/from/to/outdated, progress events and errors with remediation exist in the CLI; stop controls and live log panes need the GUI |
-| U09 | **PARTIAL** — hardware, engine versions and recipe availability are exposed by `system info` and `doctor`; uninstall and benchmark are not implemented |
-| U11 | **NOT DONE** — artifact previews need the GUI |
-| U07 | **PARTIAL** — the CLI *is* the single domain entry point, and the JSON/JSONL contract a GUI would call is implemented and contract-tested |
-| U08 | **PARTIAL** — the consent *refusal* path exists (`E_APPROVAL_REQUIRED`, `model plan-install`); the dialog needs the GUI |
-| U10 | **NOT DONE** — browser storage is a GUI concern |
+Status values mean the same thing here as everywhere else. "Launched and
+observed" is the evidence for rendering; there is no automated UI test, and
+nothing below claims one.
+
+| ID | Implementation | Evidence | Status |
+|---|---|---|---|
+| U01 | `widgets/project-tabs`, `widgets/step-tabs` — open/close/select, add/duplicate/remove/reorder/enable; per-step status badge independent of selection | launched and observed | **DONE** |
+| U02 | `app/App.tsx` + `ui/styles.css` — CSS Grid three columns, independent scrolling, system light/dark, stacks below 1000px; React + vanilla CSS only | launched and observed | **PARTIAL** — drag-to-resize splitters are not implemented; column widths persist but are not adjustable |
+| U03 | `widgets/input-panel` — source, mode, modality, globs, recursion, instructions, inventory and skip reasons from `context scan` | launched and observed; `context scan` covered by integration tests | **PARTIAL** — roles are not assignable in the GUI; changing the input folder is refused because `step update` cannot do it |
+| U04 | `widgets/inference-panel` — target, ranked recipes with evidence/status/installed state and the ranking explanation, auto-vs-pinned, typed parameter fields from the recipe's own JSON schema | launched and observed; ranking covered by `tests/unit` + `model recommend` | **PARTIAL** — quality/speed/lightweight exist as profiles; there is no install dialog (see U08) |
+| U05 | `widgets/output-panel` — directory, collision policy, expected formats vs the actual manifest, open folder, preview | launched and observed | **PARTIAL** — "use as next input" opens the add-step dialog rather than rewiring an existing step |
+| U06 | `app/App.tsx` toolbar — run step/all/outdated/dry-run, Stop via `request` cancel, live event log, errors with the CLI's own hint | transport cancel path in `tests/integration/script-and-transport.test.ts` | **PARTIAL** — `--from`/`--to` ranges are in the CLI and the argv builder but have no control in the toolbar |
+| U07 | `shared/cli/argv.ts` `shellJoin`/`displayCommand`, `widgets/cli-panel` copy button; every action is an argv array sent to the real CLI | `tests/unit/ui-argv.test.ts` (quoting, injection payloads, empty string); ADR 0003 | **DONE** |
+| U08 | The refusal path only: `E_APPROVAL_REQUIRED` and `model plan-install` erroring rather than fabricating a plan | `tests/contract` | **NOT DONE** — there is no install dialog, because there is no verified download set to show in one |
+| U09 | `system info`, `doctor`, `engine list` exist in the CLI and are reachable over the transport | CLI tests | **NOT DONE in the GUI** — no manager screen; uninstall and benchmark are not implemented at all |
+| U10 | `shared/storage/prefs.ts` — localStorage holds open tabs, active ids, column ratios and theme, and nothing else; project state is always reloaded from the CLI | code review; defensive parsing on read | **DONE** |
+| U11 | `app/PreviewDialog.tsx` — size-checked text preview with a 512 KiB cap, rendered as text inside `<pre>`, anything else opens externally | launched and observed | **PARTIAL** — text/JSON only; image, audio, video and 3D previews are not implemented |
+
+## Product: CLI (C)
 
 ## Product: CLI (C)
 
@@ -96,7 +102,7 @@ A requirement is never marked DONE on the strength of prose alone.
 | ID | Implementation | Test | Status |
 |---|---|---|---|
 | S01 | No network code outside the (refusing) installer; no telemetry anywhere | — | **DONE** |
-| S02 | `resolveWithin` traversal + symlink-escape defence; no shell; argv only | 6 path tests incl. the symlink escape and prefix trap | **DONE** |
+| S02 | `resolveWithin` traversal + symlink-escape defence; no shell; argv only. The GUI transport sends argv as JSON on stdin behind a constant command string (ADR 0003); script steps are additionally confined to the project root | 6 path tests incl. the symlink escape and prefix trap; `tests/unit/ui-argv.test.ts` quoting; transport injection test; smoke §14 | **DONE** |
 | S03 | Env allowlist excludes tokens; manifests exclude prompts and instructions | — | **DONE** |
 | S04 | Licences recorded per recipe; no remote script execution; checksums on outputs | contract “every recipe declares a licence” | **PARTIAL** — archive-safety code is unwritten because nothing is downloaded |
 | S05 | `replace-confirmed` needs explicit confirmation; `removeStep` refuses while referenced; action outputs stay data | collision + reference tests | **DONE** |
@@ -105,11 +111,23 @@ A requirement is never marked DONE on the strength of prose alone.
 
 | ID | Status |
 |---|---|
-| N01 | **DONE** — strict TS, 2 devDependencies (typescript, @types/bun), zero runtime dependencies, Bun tests, deterministic fixtures |
-| N02 | **PARTIAL** — `build:cli` uses `bun build --compile`; packaging and a clean-machine smoke test are unverified |
+| N01 | **DONE** — strict TS throughout (the UI has its own tsconfig for DOM/JSX). Runtime dependencies: react and react-dom, required by the specification's GUI stack (ADR 0003). Neutralino binaries are fetched by `neu update`, not vendored. |
+| N02 | **PARTIAL** — `build:cli` compiles the CLI and `npm run package` produces a Neutralino bundle (`neu build` verified to succeed). Signing, notarisation and a clean-machine smoke test are unverified; the GUI has only been run on macOS/arm64. |
 | N03 | **DONE** — stable error codes, bounded logs and output buffers, no silent failure |
-| N04 | **PARTIAL** — README, STATUS, ARCHITECTURE, CLI and this matrix exist; the platform/recipe matrix is the honest "1 of 23 families" statement |
-| N05 | **NOT DONE** — accessibility applies to the absent GUI |
+| N04 | **PARTIAL** — README, STATUS, ARCHITECTURE, CLI, four ADRs and this matrix exist; the platform/recipe matrix is the honest "1 of 23 families" statement |
+| N05 | **PARTIAL** — every control is a native DOM element with an associated label, tabs carry `role="tab"`/`aria-selected`, dialogs are native `<dialog>` (platform focus trap and Escape), errors use `role="alert"` and the log `role="log"`, and focus-visible outlines are explicit. **No screen reader or keyboard-only audit has been run**, so this is not DONE. |
+
+## Beyond the v1 specification
+
+These carry no spec ID because the specification does not describe them. They
+are listed so the matrix stays a complete account of what exists.
+
+| Capability | Implementation | Evidence | Status |
+|---|---|---|---|
+| GUI transport | `cli/commands/request.ts` — `laima request --stdin --format jsonl`, dispatching through the same Router as the public CLI | 11 transport tests in `tests/integration/script-and-transport.test.ts` | **DONE** |
+| Shared line framing | `contracts/jsonl.ts` — `LineSplitter` + `JsonlParser`, used by the CLI's stdin reader and the WebView alike | 14 tests in `tests/unit/jsonl.test.ts` (split multi-byte chars, byte-at-a-time, CRLF, over-long line cap) | **DONE** |
+| Script steps | `core/engines/bun-script.ts`, task `script`, recipe `bun-script-transform`; ADR 0004 | 9 tests + smoke §12–14 | **DONE** — laima's side of it; a user's script is never qualified |
+| Coding agents as models | `core/engines/agent.ts` — `claude-code` and `codex`, 6 recipes; ADR 0004 | version probe only | **PARTIAL** — written and detected, never run. Candidate by design: inference is billable and leaves the machine |
 
 ## Orphan check
 

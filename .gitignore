@@ -4,3 +4,17 @@ dist/
 tmp/
 *.log
 .DS_Store
+
+# Neutralino assets fetched by `neu update` — binaries for every platform plus
+# the client library and its types. Regenerable, large, and not ours to vendor.
+bin/
+ui/js/neutralino.js
+ui/js/neutralino.d.ts
+.tmp/
+
+# Built UI bundle (`npm run build:ui`).
+ui/js/app.js
+ui/js/app.js.map
+
+# Bun writes this, but ADR 0002 makes package-lock.json the committed lockfile.
+bun.lock

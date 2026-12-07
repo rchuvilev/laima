@@ -54,7 +54,25 @@ describe('catalog integrity', () => {
       for (const [k, p] of Object.entries(r.parameters.properties)) {
         if (p.default !== undefined) defaults[k] = p.default;
       }
-      expect(validateParameters(defaults, r.parameters), `recipe ${r.id} defaults`).toEqual([]);
+      // A required parameter with no default is legitimate — it means the user
+      // must supply it (a script path cannot have a sensible default without
+      // inventing a file). Everything else must validate: a default outside its
+      // own minimum/maximum or enum is a catalog bug, and that is what this
+      // catches.
+      const issues = validateParameters(defaults, r.parameters).filter(
+        (i) => !(i.message === 'required parameter missing' && defaults[i.path.replace(/^\$\./, '')] === undefined),
+      );
+      expect(issues, `recipe ${r.id} defaults`).toEqual([]);
+    }
+  });
+
+  test('a required parameter without a default is declared required', () => {
+    // The complement of the rule above: the UI must be able to tell "you have
+    // to fill this in" from "this is optional".
+    for (const r of RECIPES) {
+      for (const name of r.parameters.required ?? []) {
+        expect(Object.keys(r.parameters.properties), `recipe ${r.id} requires ${name}`).toContain(name);
+      }
     }
   });
 });
@@ -80,11 +98,26 @@ describe('qualification honesty (M09)', () => {
     }
   });
 
-  test('only builtin recipes are verified in this build', () => {
-    // Nothing here has smoke-tested a third-party engine, so nothing else may
+  test('only first-party, no-download engines are verified in this build', () => {
+    // Nothing here has smoke-tested a THIRD-PARTY engine, so nothing else may
     // claim to work. This test is what stops that claim from creeping in.
+    //
+    // `bun-script` is on this list because it ships with laima, downloads
+    // nothing and needs no weights — and what the integration test qualifies
+    // is laima's side of it (the stdin job contract, the staging boundary,
+    // the trust gate), never the user's script. Any engine that must be
+    // installed separately — ffmpeg, llama.cpp, claude-code, codex — stays
+    // candidate until someone actually runs it and records the evidence.
+    const FIRST_PARTY = ['builtin', 'bun-script'];
     for (const r of RECIPES.filter(isVerified)) {
-      expect(r.engineId, `recipe ${r.id} claims verified`).toBe('builtin');
+      expect(FIRST_PARTY, `recipe ${r.id} claims verified`).toContain(r.engineId);
+    }
+  });
+
+  test('no native-cli or worker engine claims verified', () => {
+    for (const r of RECIPES.filter(isVerified)) {
+      const engine = getEngine(r.engineId)!;
+      expect(engine.kind, `recipe ${r.id} runs on ${engine.id}`).toBe('builtin');
     }
   });
 

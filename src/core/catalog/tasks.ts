@@ -393,6 +393,16 @@ export const TASKS: Task[] = [
     outputs: [port('bundle', 'json', 'result', ['application/json'])],
     modes: ['aggregate'], modalityIds: ['mixed-to-json'],
   },
+  {
+    // A user-written Bun script as the step's processor. Ports are `mixed`
+    // because the script decides what it reads and writes; laima's contribution
+    // is the sandbox-ish boundary (staging dir, argv-only spawn, trust grant),
+    // not a guess about the data shape.
+    id: 'script', title: 'Run a Bun script', family: 'utilities',
+    inputs: [port('source', 'mixed', 'source', ['*/*'], { multiple: true })],
+    outputs: [port('result', 'mixed', 'result', ['*/*'], { multiple: true })],
+    modes: ['batch', 'aggregate', 'context'], modalityIds: ['mixed-to-mixed'],
+  },
 ];
 
 const BY_ID = new Map(TASKS.map((t) => [t.id, t]));

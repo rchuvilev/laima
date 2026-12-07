@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/neutralinojs/neutralinojs/main/schemas/neutralino.config.schema.json",
+  "applicationId": "studio.laima.app",
+  "applicationName": "laima",
+  "version": "0.1.0",
+  "defaultMode": "window",
+  "port": 0,
+  "documentRoot": "/ui/",
+  "url": "/",
+  "enableServer": true,
+  "enableNativeAPI": true,
+  "tokenSecurity": "one-time",
+  "logging": {
+    "enabled": true,
+    "writeToLogFile": false
+  },
+  "nativeAllowList": [
+    "app.exit",
+    "app.getConfig",
+    "debug.log",
+    "os.spawnProcess",
+    "os.updateSpawnedProcess",
+    "os.getSpawnedProcesses",
+    "os.getEnv",
+    "os.showFolderDialog",
+    "os.showMessageBox",
+    "os.open",
+    "filesystem.getStats",
+    "filesystem.readFile",
+    "window.setTitle",
+    "window.minimize",
+    "window.maximize",
+    "window.unmaximize",
+    "window.isMaximized",
+    "window.focus"
+  ],
+  "globalVariables": {},
+  "modes": {
+    "window": {
+      "title": "laima",
+      "width": 1320,
+      "height": 860,
+      "minWidth": 920,
+      "minHeight": 600,
+      "center": true,
+      "resizable": true,
+      "exitProcessOnClose": true
+    }
+  },
+  "cli": {
+    "binaryName": "laima-ui",
+    "resourcesPath": "/ui/",
+    "extensionsPath": "/extensions/",
+    "clientLibrary": "/ui/js/neutralino.js",
+    "binaryVersion": "5.6.0",
+    "clientVersion": "5.5.0"
+  }
+}

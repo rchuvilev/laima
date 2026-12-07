@@ -72,5 +72,43 @@ echo "ok: edit re-ran the pipeline (the skip logic is real, not always-skip)"
 echo "== 11. status"
 $LAIMA run status --project "$WORK/demo"
 
+# --- script steps, through the real CLI -----------------------------------
+# The integration suite drives runStep() directly; this section is what proves
+# the --allow-script flag is actually wired through the command layer.
+echo "== 12. a script step is REFUSED without --allow-script"
+mkdir -p "$WORK/demo/scripts"
+cat > "$WORK/demo/scripts/upper.ts" <<'SCRIPT'
+const job = JSON.parse(await Bun.stdin.text());
+for (const input of job.inputs) {
+  const text = await Bun.file(input.path).text();
+  await Bun.write(`${job.outputDir}/${input.relativePath}`, text.toUpperCase());
+}
+SCRIPT
+$LAIMA step add --project "$WORK/demo" --id upper --task script \
+  --input context/source --output context/upper --format json \
+  --recipe bun-script-transform --recipe-version 1.0.0 >/dev/null
+$LAIMA step update --project "$WORK/demo" --id upper \
+  --parameters '{"script":"scripts/upper.ts"}' --format json >/dev/null
+
+if $LAIMA run --project "$WORK/demo" --step upper --format json >/dev/null 2>&1; then
+  echo "FAIL: a script ran without an explicit trust grant"; exit 1
+fi
+echo "ok: refused without --allow-script"
+
+echo "== 13. the same step runs WITH --allow-script"
+$LAIMA run --project "$WORK/demo" --step upper --allow-script --format json >/dev/null
+UPPER=$(find "$WORK/demo/context/upper" -name 'a.txt' | head -1)
+[ -n "$UPPER" ] || { echo "FAIL: the script produced no a.txt"; exit 1; }
+grep -q 'THE QUICK BROWN FOX' "$UPPER" || { echo "FAIL: script output not uppercased:"; cat "$UPPER"; exit 1; }
+echo "ok: script step ran and wrote uppercased output"
+
+echo "== 14. a script outside the project is refused even WITH the grant"
+$LAIMA step update --project "$WORK/demo" --id upper \
+  --parameters '{"script":"../../../etc/profile"}' --format json >/dev/null
+if $LAIMA run --project "$WORK/demo" --step upper --allow-script --format json >/dev/null 2>&1; then
+  echo "FAIL: a script outside the project root was executed"; exit 1
+fi
+echo "ok: path containment holds even with the trust grant"
+
 echo
 echo "SMOKE PASSED"

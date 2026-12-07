@@ -25,6 +25,12 @@ export interface ExecuteContext {
   signal: AbortSignal;
   /** Project root, for resolving relative paths. */
   projectRoot: string;
+  /**
+   * Explicit trust grant for adapters that execute user-supplied code
+   * (`--allow-script`). Off by default: a project file is untrusted data, so
+   * opening one must never be enough to run code it names.
+   */
+  allowScript?: boolean;
 }
 
 export interface PrepareResult {

@@ -194,6 +194,48 @@ const BUILTIN: Recipe[] = [
     speedPrior: 1,
     estimatedPeakMemoryBytes: 128 * 1024 * 1024,
   },
+  {
+    id: 'bun-script-transform',
+    version: '1.0.0',
+    title: 'Run a Bun script you wrote (requires --allow-script)',
+    taskId: 'script',
+    modalityId: 'mixed-to-mixed',
+    engineId: 'bun-script',
+    engineVersion: Bun.version,
+    inputs: getTask('script')!.inputs,
+    outputs: getTask('script')!.outputs,
+    modes: ['batch', 'aggregate', 'context'],
+    requirements: ANY_PLATFORM,
+    dependencies: [],
+    parameters: {
+      type: 'object',
+      properties: {
+        script: {
+          type: 'string',
+          title: 'Script path, relative to the project root (e.g. scripts/transform.ts)',
+        },
+      },
+      required: ['script'],
+      additionalProperties: true,
+    },
+    preprocess: [],
+    postprocess: [],
+    adapterId: 'bun-script',
+    license: 'MIT (runtime); the script is the user\'s own code under their own terms',
+    // The TRANSPORT is verified — argv-only spawn, the stdin job contract, the
+    // staging boundary and both halves of the trust gate. What the user's
+    // script then does is their code, and no status here claims otherwise.
+    qualification: [{
+      status: 'verified',
+      platform: 'any (Bun runtime, no native engine)',
+      evidence: ['tests/integration/script-and-transport.test.ts'],
+      measuredAt: '2026-12-07',
+      notes: 'Verified: the job contract on stdin, output collection from staging, and refusal without --allow-script or outside the project root. The user\'s script itself is never qualified by laima.',
+    }],
+    qualityPrior: null,   // decided entirely by the user's script
+    speedPrior: null,
+    estimatedPeakMemoryBytes: null,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -219,6 +261,8 @@ interface CandidateSpec {
   preprocess?: string[];
   dependencies?: Dependency[];
   estimatedPeakMemoryBytes?: number | null;
+  /** True for recipes that call a remote service at run time (agents). */
+  requiresNetworkAtRuntime?: boolean;
 }
 
 const MIB = 1024 ** 2;
@@ -266,6 +310,24 @@ const VLM_PARAMS: JsonSchema = {
     maxTokens: { type: 'integer', title: 'Max new tokens', default: 256, minimum: 1, maximum: 4096 },
     temperature: { type: 'number', title: 'Temperature (0 = greedy, as benchmarked)', default: 0, minimum: 0, maximum: 2 },
     threads: { type: 'integer', title: 'CPU threads', default: 4, minimum: 1, maximum: 128 },
+  },
+  additionalProperties: false,
+};
+
+/**
+ * Coding agents used as text-to-text models (U04).
+ *
+ * Candidate on purpose, and it is not a formality: running one costs the user
+ * real money under their own account and sends project content to a remote
+ * provider. A version probe is free and is what `engine detect` reports;
+ * inference has never been run from this repository, so there is no evidence
+ * entry and therefore no `verified` status.
+ */
+const AGENT_PARAMS: JsonSchema = {
+  type: 'object',
+  properties: {
+    model: { type: 'string', title: 'Model override (blank = the agent\'s own default)', default: '' },
+    instructions: { type: 'string', title: 'Fallback instructions when the step has none', default: '' },
   },
   additionalProperties: false,
 };
@@ -320,7 +382,42 @@ const IRODORI_PARAMS: JsonSchema = {
   additionalProperties: false,
 };
 
+const AGENT_TASKS: { taskId: string; modalityId: string; verb: string }[] = [
+  { taskId: 'summarization', modalityId: 'text-to-text', verb: 'Summarize' },
+  { taskId: 'text-generation', modalityId: 'text-to-text', verb: 'Generate text' },
+  { taskId: 'translation', modalityId: 'text-to-text', verb: 'Translate' },
+];
+
+const AGENT_ENGINES: { engineId: string; title: string; license: string; binary: string }[] = [
+  {
+    engineId: 'claude-code', title: 'Claude Code',
+    license: 'Proprietary (Anthropic); the user\'s own account',
+    binary: 'claude',
+  },
+  {
+    engineId: 'codex', title: 'Codex',
+    license: 'Apache-2.0 (CLI); the user\'s own provider account',
+    binary: 'codex',
+  },
+];
+
+const AGENT_SPECS: CandidateSpec[] = AGENT_ENGINES.flatMap((engine) =>
+  AGENT_TASKS.map((task): CandidateSpec => ({
+    id: `${engine.engineId}-${task.taskId}`,
+    title: `${task.verb} with ${engine.title}`,
+    taskId: task.taskId,
+    modalityId: task.modalityId,
+    engineId: engine.engineId,
+    engineVersion: 'detected at runtime',
+    license: engine.license,
+    notes: `Needs the "${engine.binary}" CLI on PATH and an authenticated account. Sends the step's input text to ${engine.title}'s provider and can cost money, so it stays candidate: no inference has been run from this repository, only a version probe.`,
+    parameters: AGENT_PARAMS,
+    requiresNetworkAtRuntime: true,
+  })),
+);
+
 const CANDIDATE_SPECS: CandidateSpec[] = [
+  ...AGENT_SPECS,
   {
     id: 'ffmpeg-audio-extract', title: 'Extract 16 kHz mono WAV with FFmpeg',
     taskId: 'audio-extract', modalityId: 'video-to-audio',
@@ -578,6 +675,7 @@ function expandCandidate(spec: CandidateSpec): Recipe {
       ...(spec.arch ? { arch: spec.arch } : {}),
       minMemoryBytes: spec.minMemoryBytes ?? ANY_PLATFORM.minMemoryBytes,
       minDiskBytes: spec.minDiskBytes ?? ANY_PLATFORM.minDiskBytes,
+      requiresNetworkAtRuntime: spec.requiresNetworkAtRuntime ?? ANY_PLATFORM.requiresNetworkAtRuntime,
     },
     dependencies: spec.dependencies ?? [],
     parameters: spec.parameters ?? NO_PARAMS,
