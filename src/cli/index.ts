@@ -1,0 +1,103 @@
+#!/usr/bin/env bun
+import { Router, extractGlobals, type CommandContext } from './router.ts';
+import { Output } from './output.ts';
+import { LaimaError, toLaimaError, exitCodeFor } from '../contracts/errors.ts';
+import { EXIT } from '../contracts/types.ts';
+
+import {
+  projectCreate, projectInspect, projectValidate, projectRename, projectDuplicate,
+  projectMigrate, projectRecover,
+  stepList, stepAdd, stepRemove, stepMove, stepDuplicate, stepUpdate, stepEnable, stepDisable,
+} from './commands/project.ts';
+import {
+  taskList, taskInspect, recipeList, recipeInspect, engineList, engineDetect,
+  modalityList, modelRecommend, modelList, modelPlanInstall,
+} from './commands/catalog.ts';
+import {
+  runCommand, runStatus, runHistory, artifactList, contextScan, systemInfo, doctor, inferCommand,
+} from './commands/run.ts';
+
+export const VERSION = '0.1.0';
+
+export function buildRouter(): Router {
+  return new Router().register(
+    projectCreate, projectInspect, projectValidate, projectRename, projectDuplicate,
+    projectMigrate, projectRecover,
+    stepList, stepAdd, stepRemove, stepMove, stepDuplicate, stepUpdate, stepEnable, stepDisable,
+    taskList, taskInspect, recipeList, recipeInspect, engineList, engineDetect,
+    modalityList, modelRecommend, modelList, modelPlanInstall,
+    runCommand, runStatus, runHistory, artifactList, contextScan, systemInfo, doctor, inferCommand,
+  );
+}
+
+export interface MainOptions {
+  stdout?: (s: string) => void;
+  stderr?: (s: string) => void;
+  signal?: AbortSignal;
+}
+
+/** Returns the process exit code. Never calls process.exit itself, so it is testable. */
+export async function main(argv: string[], opts: MainOptions = {}): Promise<number> {
+  const router = buildRouter();
+  const globals = extractGlobals(argv);
+  const out = new Output(globals.format, opts.stdout, opts.stderr);
+
+  if (globals.version) {
+    out.result('version', { version: VERSION, bun: Bun.version }, { text: () => `laima ${VERSION} (bun ${Bun.version})` });
+    return EXIT.SUCCESS;
+  }
+
+  if (globals.rest.length === 0) {
+    out.info(router.helpText());
+    return globals.help ? EXIT.SUCCESS : EXIT.INVALID_ARGUMENTS;
+  }
+
+  const resolved = router.resolve(globals.rest);
+  if (!resolved) {
+    const err = new LaimaError('E_INVALID_ARGUMENT', `unknown command "${globals.rest.join(' ')}"`, {
+      hint: 'Run `laima --help` for the command list.',
+    });
+    out.error('unknown', err.toStructured());
+    if (!out.isMachine) out.diag(router.helpText());
+    return err.exitCode;
+  }
+
+  if (globals.help) {
+    out.info(router.helpText(resolved.command));
+    return EXIT.SUCCESS;
+  }
+
+  const controller = new AbortController();
+  const onSignal = (): void => { controller.abort(); };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  if (opts.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener('abort', onSignal, { once: true });
+  }
+
+  const ctx: CommandContext = {
+    argv: resolved.rest,
+    out,
+    format: globals.format,
+    nonInteractive: globals.nonInteractive,
+    yes: globals.yes,
+    signal: controller.signal,
+  };
+
+  try {
+    await resolved.command.run(ctx);
+    return EXIT.SUCCESS;
+  } catch (err) {
+    const laimaErr = toLaimaError(err);
+    out.error(resolved.command.name, laimaErr.toStructured());
+    return exitCodeFor(laimaErr);
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
+}
+
+if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2));
+}

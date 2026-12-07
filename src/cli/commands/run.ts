@@ -1,0 +1,345 @@
+import { join, resolve } from 'node:path';
+import type { CommandDef } from '../router.ts';
+import { parseArgs, requireStr, str, bool, list } from '../args.ts';
+import { table } from '../output.ts';
+import { LaimaError } from '../../contracts/errors.ts';
+import { resolveProjectRoot, projectLayout } from '../../core/paths.ts';
+import { loadProject } from '../../core/project/store.ts';
+import { runWorkflow, reportStaleness } from '../../core/run/workflow.ts';
+import { listRuns, readRun, recoverInterruptedRuns } from '../../core/run/store.ts';
+import { scanContext } from '../../core/context/scanner.ts';
+import { buildSystemProfile, detectEngines } from '../../core/system/profile.ts';
+import { fmtBytes } from '../../core/ranking/rank.ts';
+import { listRecipes, isVerified } from '../../core/catalog/recipes.ts';
+import type { Modality } from '../../contracts/types.ts';
+
+const PROJECT_FLAG = {
+  project: { type: 'string', describe: 'Project directory or path to project.json', required: true, alias: 'p', placeholder: 'dir' },
+} as const;
+
+export const runCommand: CommandDef = {
+  name: 'run',
+  summary: 'Execute the workflow, a single step, a range, or only outdated steps',
+  flags: {
+    ...PROJECT_FLAG,
+    step: { type: 'string', describe: 'Run exactly this step', placeholder: 'stepId' },
+    from: { type: 'string', describe: 'Start at this step', placeholder: 'stepId' },
+    to: { type: 'string', describe: 'Stop after this step', placeholder: 'stepId' },
+    outdated: { type: 'boolean', describe: 'Skip steps whose fingerprint is unchanged and whose outputs still exist', default: false },
+    'dry-run': { type: 'boolean', describe: 'Resolve the plan and report blockers without writing or downloading anything', default: false },
+    'continue-on-error': { type: 'boolean', describe: 'Keep going after a failure instead of failing fast', default: false },
+    'allow-candidate': { type: 'boolean', describe: 'Permit recipes that have no qualification evidence (at your own risk)', default: false },
+    'confirm-replace': { type: 'boolean', describe: 'Explicitly confirm overwriting outputs when collision is replace-confirmed', default: false },
+  },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    const { project, layout } = await loadProject(resolveProjectRoot(requireStr(args, 'project')));
+
+    // W04: an interrupted run from a previous process is reconciled before we
+    // decide what is outdated, so a crashed run is never read as a success.
+    const recovered = await recoverInterruptedRuns(layout);
+    for (const r of recovered) ctx.out.diag(`recovered interrupted run ${r.id} -> failed`);
+
+    const result = await runWorkflow({
+      project, layout,
+      ...(str(args, 'step') ? { stepId: str(args, 'step')! } : {}),
+      ...(str(args, 'from') ? { from: str(args, 'from')! } : {}),
+      ...(str(args, 'to') ? { to: str(args, 'to')! } : {}),
+      onlyOutdated: bool(args, 'outdated'),
+      dryRun: bool(args, 'dry-run'),
+      continueOnError: bool(args, 'continue-on-error'),
+      allowCandidate: bool(args, 'allow-candidate'),
+      confirmReplace: bool(args, 'confirm-replace'),
+      signal: ctx.signal,
+      onEvent: (e) => ctx.out.event(e),
+    });
+
+    if (result.failed > 0) {
+      const first = result.outcomes.find((o) => o.state === 'failed')!;
+      throw new LaimaError(
+        (first.error?.code ?? 'E_EXECUTION_FAILED') as 'E_EXECUTION_FAILED',
+        `step "${first.stepId}" failed: ${first.error?.message ?? 'unknown error'}`,
+        {
+          ...(first.error?.hint ? { hint: first.error.hint } : {}),
+          details: { outcomes: result.outcomes as unknown as Record<string, unknown>[] },
+        },
+      );
+    }
+
+    ctx.out.result('run', result, {
+      text: () => [
+        table(result.outcomes.map((o) => ({
+          step: o.stepId, state: o.state, run: o.runId ?? '-',
+          note: o.skipReason ?? o.error?.message ?? '',
+        })), ['step', 'state', 'run', 'note']),
+        '',
+        `${result.succeeded} succeeded, ${result.failed} failed, ${result.skipped} skipped`,
+        ...(bool(args, 'dry-run')
+          ? result.outcomes.flatMap((o) => o.plan
+            ? [
+              '',
+              `plan ${o.stepId}: recipe ${o.plan.recipeId}@${o.plan.recipeVersion} (${o.plan.engineId}), ${o.plan.inputFiles.length} input file(s)`,
+              `  fingerprint ${o.plan.fingerprint.slice(0, 16)}  ->  ${o.plan.outputDirectory}`,
+              ...o.plan.blockers.map((b) => `  BLOCKER: ${b}`),
+            ]
+            : [])
+          : []),
+      ].join('\n'),
+    });
+  },
+};
+
+export const runStatus: CommandDef = {
+  name: 'run status',
+  summary: 'Show per-step freshness: never-run, up-to-date or stale (with the reason)',
+  flags: { ...PROJECT_FLAG },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    const { project, layout } = await loadProject(resolveProjectRoot(requireStr(args, 'project')));
+    const reports = await reportStaleness(project, layout);
+    ctx.out.result('run status', { steps: reports }, {
+      text: () => table(reports.map((r) => ({
+        step: r.stepId, state: r.state, run: r.lastRunId ?? '-', reason: r.reason,
+      })), ['step', 'state', 'run', 'reason']),
+    });
+  },
+};
+
+export const runHistory: CommandDef = {
+  name: 'run history',
+  summary: 'List recorded runs, newest first',
+  flags: {
+    ...PROJECT_FLAG,
+    step: { type: 'string', describe: 'Only runs of this step', placeholder: 'stepId' },
+    limit: { type: 'number', describe: 'Maximum rows', default: 20, placeholder: 'n' },
+  },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    const layout = projectLayout(resolveProjectRoot(requireStr(args, 'project')));
+    const stepFilter = str(args, 'step');
+    const limit = (args.flags.limit as number) ?? 20;
+    const runs = (await listRuns(layout))
+      .filter((r) => !stepFilter || r.stepId === stepFilter)
+      .slice(0, limit);
+    ctx.out.result('run history', { runs }, {
+      text: () => table(runs.map((r) => ({
+        run: r.id, step: r.stepId ?? '-', state: r.state,
+        recipe: `${r.recipeId}@${r.recipeVersion}`,
+        outputs: String(r.outputs.length),
+        error: r.error?.code ?? '',
+      })), ['run', 'step', 'state', 'recipe', 'outputs', 'error']),
+    });
+  },
+};
+
+export const artifactList: CommandDef = {
+  name: 'artifact list',
+  summary: 'List the artifacts a run produced, with hashes',
+  flags: {
+    ...PROJECT_FLAG,
+    run: { type: 'string', describe: 'Run id', required: true, placeholder: 'runId' },
+  },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    const layout = projectLayout(resolveProjectRoot(requireStr(args, 'project')));
+    const run = await readRun(layout, requireStr(args, 'run'));
+    if (!run) throw new LaimaError('E_NOT_FOUND', `no run "${requireStr(args, 'run')}"`);
+    ctx.out.result('artifact list', { runId: run.id, artifacts: run.outputs }, {
+      text: () => table(run.outputs.map((a) => ({
+        path: a.relativePath, modality: a.modality, mime: a.mimeType,
+        bytes: String(a.bytes), sha256: a.sha256.slice(0, 16),
+      })), ['path', 'modality', 'mime', 'bytes', 'sha256']),
+    });
+  },
+};
+
+export const contextScan: CommandDef = {
+  name: 'context scan',
+  summary: 'Inventory an input folder: what is selected, what is skipped and exactly why',
+  flags: {
+    input: { type: 'string', describe: 'Directory to scan', required: true, alias: 'i', placeholder: 'dir' },
+    recursive: { type: 'boolean', describe: 'Recurse into subdirectories', default: false },
+    include: { type: 'string[]', describe: 'Include glob(s)', placeholder: 'glob' },
+    exclude: { type: 'string[]', describe: 'Exclude glob(s)', placeholder: 'glob' },
+    modality: { type: 'string', describe: 'Keep only this modality', placeholder: 'modality' },
+  },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    const result = await scanContext(requireStr(args, 'input'), {
+      recursive: bool(args, 'recursive'),
+      include: list(args, 'include'),
+      exclude: list(args, 'exclude'),
+      ...(str(args, 'modality') ? { modality: str(args, 'modality') as Modality } : {}),
+    });
+    ctx.out.result('context scan', result, {
+      text: () => [
+        table(result.files.map((f) => ({
+          path: f.relativePath, modality: f.modality, mime: f.mimeType,
+          bytes: String(f.bytes), detected: f.detection + (f.typeMismatch ? ' MISMATCH' : ''),
+        })), ['path', 'modality', 'mime', 'bytes', 'detected']),
+        '',
+        `${result.files.length} file(s), ${fmtBytes(result.totalBytes)}, modalities: ${result.modalities.join(', ') || '(none)'}`,
+        ...(result.skipped.length > 0
+          ? ['', 'Skipped:', ...result.skipped.map((s) => `  ${s.relativePath}: ${s.reason}${s.detail ? ` — ${s.detail}` : ''}`)]
+          : []),
+      ].join('\n'),
+    });
+  },
+};
+
+export const systemInfo: CommandDef = {
+  name: 'system info',
+  summary: 'Hardware and runtime profile. Anything unmeasurable is reported as unknown, never as zero.',
+  flags: {},
+  async run(ctx) {
+    const profile = await buildSystemProfile();
+    ctx.out.result('system info', profile, {
+      text: () => [
+        `os/arch:   ${profile.os} ${profile.arch}`,
+        `cpu:       ${profile.cpuModel ?? 'unknown'} (${profile.cpuCores ?? 'unknown'} cores)`,
+        `memory:    ${profile.totalMemoryBytes === null ? 'unknown' : fmtBytes(profile.totalMemoryBytes)} total, ${profile.availableMemoryBytes === null ? 'unknown' : fmtBytes(profile.availableMemoryBytes)} available`,
+        `disk free: ${profile.diskFreeBytes === null ? 'unknown' : fmtBytes(profile.diskFreeBytes)}`,
+        `gpus:      ${profile.gpus.length === 0 ? 'none detected' : profile.gpus.map((g) => `${g.name} (${g.backend}, vram ${g.vramBytes === null ? 'unknown' : fmtBytes(g.vramBytes)})`).join('; ')}`,
+        `runtimes:  ${Object.entries(profile.runtimes).map(([k, v]) => `${k}=${v ?? 'unknown'}`).join(', ')}`,
+        profile.unknown.length > 0 ? `unknown:   ${profile.unknown.join(', ')}` : 'unknown:   (none)',
+      ].join('\n'),
+    });
+  },
+};
+
+export const doctor: CommandDef = {
+  name: 'doctor',
+  summary: 'Diagnose what works on this machine and what does not, with reasons',
+  flags: {},
+  async run(ctx) {
+    const profile = await buildSystemProfile();
+    const engines = await detectEngines();
+    const recipes = listRecipes();
+    const verified = recipes.filter(isVerified);
+    const runnable = verified.filter((r) => engines.find((e) => e.engineId === r.engineId)?.available);
+
+    const findings: { level: 'ok' | 'warn' | 'blocked'; message: string }[] = [];
+    findings.push({ level: 'ok', message: `${recipes.length} recipe(s) in the catalog; ${verified.length} carry qualification evidence` });
+    findings.push({
+      level: runnable.length > 0 ? 'ok' : 'blocked',
+      message: `${runnable.length} recipe(s) are runnable right now on this machine`,
+    });
+    for (const e of engines.filter((x) => !x.available)) {
+      findings.push({ level: 'warn', message: `engine "${e.engineId}" unavailable: ${e.reason}` });
+    }
+    for (const r of recipes.filter((x) => !isVerified(x))) {
+      findings.push({
+        level: 'warn',
+        message: `recipe "${r.id}" is CANDIDATE: ${r.qualification[0]?.notes ?? 'no evidence recorded'}`,
+      });
+    }
+    if (profile.unknown.length > 0) {
+      findings.push({ level: 'warn', message: `could not measure: ${profile.unknown.join(', ')} — these are reported as unknown, not assumed compatible` });
+    }
+
+    ctx.out.result('doctor', {
+      profile,
+      engines,
+      counts: { recipes: recipes.length, verified: verified.length, runnable: runnable.length },
+      runnableRecipes: runnable.map((r) => r.id),
+      findings,
+    }, {
+      text: () => findings.map((f) => `[${f.level.toUpperCase().padEnd(7)}] ${f.message}`).join('\n'),
+    });
+  },
+};
+
+export const inferCommand: CommandDef = {
+  name: 'infer',
+  summary: 'Standalone inference without a project: input folder in, output folder out',
+  flags: {
+    input: { type: 'string', describe: 'Input directory', required: true, alias: 'i', placeholder: 'dir' },
+    output: { type: 'string', describe: 'Output directory', required: true, alias: 'o', placeholder: 'dir' },
+    target: { type: 'string', describe: 'Task id', required: true, placeholder: 'taskId' },
+    'input-type': { type: 'string', describe: 'Input modality, or "auto"', default: 'auto', placeholder: 'modality' },
+    mode: { type: 'string', describe: 'batch | context | aggregate', default: 'batch', placeholder: 'mode' },
+    recipe: { type: 'string', describe: 'Pin a recipe id', placeholder: 'recipeId' },
+    'recipe-version': { type: 'string', describe: 'Version for the pinned recipe', placeholder: 'semver' },
+    profile: { type: 'string', describe: 'Auto-selection profile', default: 'balanced', placeholder: 'profile' },
+    parameters: { type: 'string', describe: 'JSON object of recipe parameters', placeholder: 'json' },
+    'parameters-file': { type: 'string', describe: 'Path to a JSON file of parameters', placeholder: 'path' },
+    include: { type: 'string[]', describe: 'Include glob(s)', placeholder: 'glob' },
+    exclude: { type: 'string[]', describe: 'Exclude glob(s)', placeholder: 'glob' },
+    recursive: { type: 'boolean', describe: 'Recurse into subdirectories', default: false },
+    'allow-candidate': { type: 'boolean', describe: 'Permit unqualified recipes', default: false },
+  },
+  async run(ctx) {
+    const args = parseArgs(ctx.argv, this.flags!);
+    // A standalone run still goes through the real project machinery — there is
+    // no second execution path to drift out of sync (C04).
+    const { mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const scratch = await mkdtemp(join(tmpdir(), 'laima-infer-'));
+
+    const { createProject, saveProject, addStep } = await import('../../core/project/store.ts');
+    const { makeStep } = await import('../../core/project/step-factory.ts');
+
+    const { project, layout } = await createProject(scratch, 'infer', 'Standalone inference');
+    const inputAbs = requireStr(args, 'input');
+    const outputAbs = requireStr(args, 'output');
+
+    let parameters: Record<string, unknown> = {};
+    if (str(args, 'parameters-file')) {
+      parameters = await Bun.file(str(args, 'parameters-file')!).json() as Record<string, unknown>;
+    } else if (str(args, 'parameters')) {
+      try { parameters = JSON.parse(str(args, 'parameters')!) as Record<string, unknown>; }
+      catch (e) { throw new LaimaError('E_INVALID_ARGUMENT', `--parameters is not valid JSON: ${(e as Error).message}`); }
+    }
+
+    const step = makeStep({
+      id: 'infer',
+      taskId: requireStr(args, 'target'),
+      inputPath: inputAbs,
+      modality: (str(args, 'input-type') ?? 'auto') as Modality | 'auto',
+      mode: (str(args, 'mode') ?? 'batch') as never,
+      outputDirectory: outputAbs,
+      include: list(args, 'include'),
+      exclude: list(args, 'exclude'),
+      recursive: bool(args, 'recursive'),
+      profile: (str(args, 'profile') ?? 'balanced') as never,
+      ...(str(args, 'recipe') ? { recipeId: str(args, 'recipe')! } : {}),
+      ...(str(args, 'recipe-version') ? { recipeVersion: str(args, 'recipe-version')! } : {}),
+      parameters,
+      collision: 'new-run',
+    });
+
+    // An absolute input/output outside the scratch project is explicit and
+    // intentional here, so the project-root containment check is applied to the
+    // scratch dir only for relative paths.
+    const withAbsolute = {
+      ...step,
+      input: { ...step.input, source: { kind: 'directory' as const, path: resolveAbs(inputAbs) } },
+      output: { ...step.output, directory: resolveAbs(outputAbs) },
+    };
+
+    const saved = await saveProject(layout, addStep(project, withAbsolute), project.revision);
+    const { runWorkflow: rw } = await import('../../core/run/workflow.ts');
+    const result = await rw({
+      project: saved, layout,
+      allowCandidate: bool(args, 'allow-candidate'),
+      signal: ctx.signal,
+      onEvent: (e) => ctx.out.event(e),
+    });
+
+    if (result.failed > 0) {
+      const first = result.outcomes.find((o) => o.state === 'failed')!;
+      throw new LaimaError((first.error?.code ?? 'E_EXECUTION_FAILED') as 'E_EXECUTION_FAILED',
+        first.error?.message ?? 'inference failed',
+        { ...(first.error?.hint ? { hint: first.error.hint } : {}) });
+    }
+
+    const outcome = result.outcomes[0]!;
+    ctx.out.result('infer', { runId: outcome.runId, state: outcome.state, output: resolveAbs(outputAbs) }, {
+      text: () => `${outcome.state}: run ${outcome.runId} -> ${resolveAbs(outputAbs)}`,
+    });
+  },
+};
+
+function resolveAbs(p: string): string {
+  return resolve(p);
+}

@@ -1,0 +1,24 @@
+{
+  "name": "laima",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Local-first, filesystem-native multimodal AI automation studio. Bun/TypeScript CLI is the authoritative interface.",
+  "license": "MIT",
+  "type": "module",
+  "module": "src/cli/index.ts",
+  "bin": { "laima": "./src/cli/index.ts" },
+  "scripts": {
+    "dev:cli": "bun run src/cli/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests/unit tests/contract",
+    "test:integration": "bun test tests/integration",
+    "test:all": "bun test tests",
+    "build:cli": "bun build --compile --minify src/cli/index.ts --outfile dist/laima",
+    "verify": "bun run typecheck && bun run test:all"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.0",
+    "typescript": "5.9.3"
+  },
+  "engines": { "bun": ">=1.2.0" }
+}

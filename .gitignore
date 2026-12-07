@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.laima-home/
+tmp/
+*.log
+.DS_Store

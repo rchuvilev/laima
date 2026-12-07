@@ -1,0 +1,113 @@
+import type { Engine } from '../../contracts/types.ts';
+
+/**
+ * Engine registry. `builtin` engines ship with the CLI and need no install.
+ * `native-cli` engines are detected on PATH or under $LAIMA_HOME/engines; they
+ * are never auto-installed and never invoked through a shell (R01).
+ */
+export const ENGINES: Engine[] = [
+  {
+    id: 'builtin',
+    title: 'laima builtin (deterministic, no model weights)',
+    kind: 'builtin',
+    license: 'MIT',
+  },
+  {
+    id: 'ffmpeg',
+    title: 'FFmpeg',
+    kind: 'native-cli',
+    binary: 'ffmpeg',
+    versionArgs: ['-version'],
+    versionPattern: 'ffmpeg version (\\S+)',
+    license: 'LGPL-2.1-or-later / GPL-2.0-or-later depending on build',
+    homepage: 'https://ffmpeg.org/',
+  },
+  {
+    id: 'ffprobe',
+    title: 'ffprobe (media validation)',
+    kind: 'native-cli',
+    binary: 'ffprobe',
+    versionArgs: ['-version'],
+    versionPattern: 'ffprobe version (\\S+)',
+    license: 'LGPL-2.1-or-later / GPL-2.0-or-later depending on build',
+    homepage: 'https://ffmpeg.org/',
+  },
+  {
+    id: 'llama-cpp',
+    title: 'llama.cpp',
+    kind: 'native-cli',
+    binary: 'llama-cli',
+    versionArgs: ['--version'],
+    versionPattern: 'version: (\\S+)',
+    license: 'MIT',
+    homepage: 'https://github.com/ggml-org/llama.cpp',
+  },
+  {
+    id: 'llama-cpp-embedding',
+    title: 'llama.cpp (embedding mode)',
+    kind: 'native-cli',
+    binary: 'llama-embedding',
+    versionArgs: ['--version'],
+    versionPattern: 'version: (\\S+)',
+    license: 'MIT',
+    homepage: 'https://github.com/ggml-org/llama.cpp',
+  },
+  {
+    id: 'whisper-cpp',
+    title: 'whisper.cpp',
+    kind: 'native-cli',
+    binary: 'whisper-cli',
+    versionArgs: ['--help'],
+    license: 'MIT',
+    homepage: 'https://github.com/ggml-org/whisper.cpp',
+  },
+  {
+    id: 'stable-diffusion-cpp',
+    title: 'stable-diffusion.cpp',
+    kind: 'native-cli',
+    binary: 'sd',
+    versionArgs: ['--help'],
+    license: 'MIT',
+    homepage: 'https://github.com/leejet/stable-diffusion.cpp',
+  },
+  {
+    id: 'sherpa-onnx',
+    title: 'sherpa-onnx',
+    kind: 'native-cli',
+    binary: 'sherpa-onnx',
+    versionArgs: ['--help'],
+    license: 'Apache-2.0',
+    homepage: 'https://github.com/k2-fsa/sherpa-onnx',
+  },
+  {
+    id: 'realesrgan-ncnn',
+    title: 'Real-ESRGAN (ncnn/Vulkan)',
+    kind: 'native-cli',
+    binary: 'realesrgan-ncnn-vulkan',
+    versionArgs: ['-h'],
+    license: 'BSD-3-Clause',
+    homepage: 'https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan',
+  },
+  {
+    id: 'rife-ncnn',
+    title: 'RIFE (ncnn/Vulkan)',
+    kind: 'native-cli',
+    binary: 'rife-ncnn-vulkan',
+    versionArgs: ['-h'],
+    license: 'MIT',
+    homepage: 'https://github.com/nihui/rife-ncnn-vulkan',
+  },
+  {
+    id: 'transformers-js',
+    title: 'Transformers.js / ONNX Runtime (JS worker)',
+    kind: 'js-worker',
+    license: 'Apache-2.0',
+    homepage: 'https://github.com/huggingface/transformers.js',
+  },
+];
+
+const BY_ID = new Map(ENGINES.map((e) => [e.id, e]));
+
+export function getEngine(id: string): Engine | null {
+  return BY_ID.get(id) ?? null;
+}
