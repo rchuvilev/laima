@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Run, RunState } from '../../contracts/types.ts';
 import { ensureDir, pathExists, readJson, writeJsonAtomic, appendLine } from '../fsx.ts';
 import { runPaths } from '../artifact/store.ts';
-import type { ProjectLayout } from '../paths.ts';
+import { type ProjectLayout, resolveUserPath } from '../paths.ts';
 import type { LaimaEvent } from '../../contracts/types.ts';
 
 /**
@@ -91,6 +91,9 @@ export async function latestRun(layout: ProjectLayout, stepId: string): Promise<
 }
 
 export function outputDirFor(layout: ProjectLayout, stepOutputDirectory: string, runId: string, collision: string): string {
-  const base = join(layout.root, stepOutputDirectory);
+  // An absolute output directory is an explicit external destination and must
+  // NOT be re-rooted under the project. `join(root, '/abs/path')` would
+  // silently produce '<root>/abs/path' and write to the wrong place.
+  const base = resolveUserPath(layout.root, stepOutputDirectory).path;
   return collision === 'new-run' ? join(base, runId) : base;
 }

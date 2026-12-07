@@ -4,7 +4,7 @@ import type { Project, Step, Run, Artifact, LaimaEvent, RunState, Modality } fro
 import { LaimaError, toLaimaError } from '../../contracts/errors.ts';
 import { validateParameters, applyParameterDefaults } from '../../contracts/validate.ts';
 import type { ProjectLayout } from '../paths.ts';
-import { resolveWithin } from '../paths.ts';
+import { resolveUserPath } from '../paths.ts';
 import { ensureDir, pathExists } from '../fsx.ts';
 import { withLock } from '../lock.ts';
 import { scanContext, validateMode, resolveModality, type ScannedFile, type ScanResult } from '../context/scanner.ts';
@@ -357,7 +357,10 @@ async function resolveInputs(
   const src = step.input.source;
 
   if (src.kind === 'directory') {
-    const dir = resolveWithin(layout.root, src.path);
+    // Relative stays confined to the project root; an explicit absolute path
+    // is honoured and flagged as non-portable (ARCHITECTURE.md §2).
+    const resolved = resolveUserPath(layout.root, src.path);
+    const dir = resolved.path;
     const scan = await scanContext(dir, {
       recursive: step.input.recursive,
       include: step.input.include,

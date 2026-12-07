@@ -147,6 +147,42 @@ function realpathOfNearestExisting(p: string): string | null {
   return null;
 }
 
+/**
+ * Resolve a path a user put in a step configuration.
+ *
+ * ARCHITECTURE.md §2 allows BOTH project-relative paths and "explicit external
+ * absolute paths ... show portability warning for the latter". So:
+ *
+ *  - a RELATIVE path is confined to the project root. This keeps the traversal
+ *    and symlink-escape defence (S02) exactly as strict as before: `../../etc`
+ *    is still rejected.
+ *  - an ABSOLUTE path is honoured as a deliberate choice by the user, and
+ *    reported as non-portable so the project is known not to be relocatable.
+ *
+ * Without this distinction `laima infer`, which is defined as taking arbitrary
+ * input and output folders, could never run at all.
+ */
+export interface ResolvedUserPath {
+  path: string;
+  external: boolean;
+  warning: string | null;
+}
+
+export function resolveUserPath(root: string, candidate: string): ResolvedUserPath {
+  if (!isAbsolute(candidate)) {
+    return { path: resolveWithin(root, candidate), external: false, warning: null };
+  }
+  const abs = resolve(candidate);
+  if (isInside(resolve(root), abs)) {
+    return { path: abs, external: false, warning: null };
+  }
+  return {
+    path: abs,
+    external: true,
+    warning: `"${candidate}" is outside the project root, so this project is not portable: moving or copying it will not move this path.`,
+  };
+}
+
 export function tempRoot(): string {
   return join(tmpdir(), 'laima');
 }
