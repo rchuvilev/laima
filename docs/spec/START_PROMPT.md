@@ -1,0 +1,13 @@
+# Initial prompt for Codex / Claude Code
+
+You are the implementation agent for **laima v1.0**, a filesystem-native local multimodal AI automation studio. Implement the actual product, not a demo or an architecture-only response.
+
+Read the complete specification pack in this repository (README.md, PRODUCT.md, ARCHITECTURE.md, CATALOG.md, IMPLEMENTATION.md, ACCEPTANCE.md, AGENTS.md; if stored under docs/spec use that path). Treat it as the agreed baseline. The key non-negotiable decisions are BunJS CLI as primary public interface; actual CLI calls from Neutralino/React UI; pure CSS; TypeScript-first implementation; project folders and portable JSON; browser storage only for presentation/cache; top project tabs, bottom ordered automation steps, central three-column Input/Inference/Output workspace; hardware-aware ranked model choice; explicit installation dialog; local inference and all major modality families. No mandatory Electron, Docker, Python, DB, HTTP server or daemon. Optional isolated workers for coverage gaps are allowed, never falsely claim universal device support.
+
+First inspect the current repo, existing changes, available tools and environment. Establish baseline and initialize traceability, ADR, progress and coverage docs. Then implement the phases in IMPLEMENTATION.md starting with real Neutralino CLI transport and native engine feasibility. Choose exact pinned upstream versions and qualify real recipes. Use stable IDs and typed contracts. Build actual features and run tests in each slice; do not stop at a plan. If existing code already implements a requirement, validate it rather than rewriting it. Preserve user changes.
+
+Deliver source, lockfile, working CLI, packaged GUI for declared targets, model/engine/task registry, download and recommendation system, workflows, tests, documentation and acceptance evidence. Keep all core behavior accessible headlessly. Show precise errors and reasons when model is unavailable on current system. Catalog candidates cannot be presented as verified. Do not download large weights without approval; use small fixtures and continue unblocked work.
+
+Maintain requirement-to-test traceability. At completion, execute ACCEPTANCE.md and generate docs/release-report.md with passed/failed/not-run tests, exact versions, hardware, evidence, known limitations, unresolved blockers and build artifacts. Only call the release 1.0 accepted when all gates are met or the owner explicitly approves documented scope changes. Do not publish/tag without authorization.
+
+Start now by inspecting the repository, establishing baseline and implementing the first unblocked vertical slice. Provide concise progress with actual commands and results, not generic promises.

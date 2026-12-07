@@ -88,7 +88,7 @@ Measured on the development machine: **121 tests / 495 assertions, 0 failures.**
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layering, data flow and the rules each layer enforces |
 | [docs/CLI.md](docs/CLI.md) | Command reference, exit codes, envelope and event formats |
 | [docs/traceability.md](docs/traceability.md) | Every requirement ID → implementation → test → status |
-| [docs/spec/](docs/spec/) | The original v1.0 specification pack this implements |
+| [docs/spec/INDEX.md](docs/spec/INDEX.md) | The original v1.0 specification pack this implements, in its prescribed reading order |
 
 ## Design rules
 
