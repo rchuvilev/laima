@@ -121,9 +121,24 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   }
 
   // ---- 5. Fingerprint -----------------------------------------------------
+  // The CANDIDATE check comes before the adapter lookup on purpose. A pinned
+  // candidate recipe whose adapter was never written would otherwise report
+  // the confusing internal "no adapter registered", when the user-relevant
+  // fact is that the recipe has no qualification evidence at all.
+  const candidateBlocked = !isVerified(recipe) && !opts.allowCandidate && !opts.dryRun;
+  if (candidateBlocked) {
+    throw new LaimaError('E_UNAVAILABLE', `recipe "${recipe.id}" is a CANDIDATE and has no qualification evidence`, {
+      hint: `It is declared in the catalog but has never been smoke-tested: ${recipe.qualification[0]?.notes ?? 'no notes recorded'} Pass --allow-candidate to attempt it anyway, at your own risk.`,
+      details: { recipeId: recipe.id, engineId: recipe.engineId, status: recipe.qualification.map((q) => q.status) },
+    });
+  }
+
   const adapter = getAdapter(recipe.adapterId);
   if (!adapter) {
-    throw new LaimaError('E_UNAVAILABLE', `no adapter "${recipe.adapterId}" is registered for recipe "${recipe.id}"`);
+    throw new LaimaError('E_UNAVAILABLE', `recipe "${recipe.id}" has no implemented adapter ("${recipe.adapterId}")`, {
+      hint: `The engine "${recipe.engineId}" is declared in the catalog but no adapter has been implemented for it in this build, so the recipe cannot run. Use \`laima recipe list --verified-only\` to see what actually runs here.`,
+      details: { recipeId: recipe.id, adapterId: recipe.adapterId, engineId: recipe.engineId },
+    });
   }
   const probe = await adapter.probe();
   const { fingerprint } = await computeFingerprint({
@@ -185,12 +200,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   }
 
   // ---- 8. Preflight -------------------------------------------------------
-  if (!isVerified(recipe) && !opts.allowCandidate) {
-    throw new LaimaError('E_UNAVAILABLE', `recipe "${recipe.id}" is a CANDIDATE and has no qualification evidence`, {
-      hint: 'laima will not present an unqualified recipe as working. Pass --allow-candidate to try it anyway, at your own risk.',
-      details: { recipeId: recipe.id, status: recipe.qualification.map((q) => q.status) },
-    });
-  }
+  // (the CANDIDATE gate already ran at step 5, before the adapter lookup)
   if (!probe.available) {
     throw new LaimaError('E_UNAVAILABLE', `engine "${recipe.engineId}" is not available: ${probe.reason ?? 'unknown reason'}`, {
       hint: 'Install the engine, then re-run. laima never installs engines implicitly.',
@@ -210,7 +220,19 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   await ensureDir(paths.dir);
   await writeRun(layout, run);
   for (const e of buffered) await appendEvent(layout, runId, e);
-  const unsubscribe = emitter.subscribe((e) => { void appendEvent(layout, runId, e); });
+
+  // Event appends are serialised through a single chained promise and AWAITED
+  // before the run returns. A previous fire-and-forget `void appendEvent(...)`
+  // raced the staging cleanup and produced unhandled ENOENT rejections after
+  // the test had already torn the directory down — events could also interleave
+  // out of order, since each append was an independent unordered write.
+  let eventChain: Promise<void> = Promise.resolve();
+  const unsubscribe = emitter.subscribe((e) => {
+    eventChain = eventChain.then(() => appendEvent(layout, runId, e)).catch(() => {
+      // A log append must never convert a successful run into a failure.
+    });
+  });
+  const flushEvents = async (): Promise<void> => { await eventChain; };
 
   try {
     return await withLock(layout.locksDir, 'heavy-run', `run ${runId} (step ${step.id})`, async () => {
@@ -276,6 +298,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
     throw laimaErr;
   } finally {
     unsubscribe();
+    await flushEvents();
   }
 
   function makeRun(state: RunState): Run {

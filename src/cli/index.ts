@@ -39,7 +39,19 @@ export interface MainOptions {
 /** Returns the process exit code. Never calls process.exit itself, so it is testable. */
 export async function main(argv: string[], opts: MainOptions = {}): Promise<number> {
   const router = buildRouter();
-  const globals = extractGlobals(argv);
+
+  // Global parsing can itself fail (e.g. `--format yaml`). That failure must
+  // still be reported through the normal envelope and exit-code path, so it is
+  // parsed before anything else and reported with a default text Output.
+  let globals: ReturnType<typeof extractGlobals>;
+  try {
+    globals = extractGlobals(argv);
+  } catch (err) {
+    const laimaErr = toLaimaError(err);
+    new Output('text', opts.stdout, opts.stderr).error('global', laimaErr.toStructured());
+    return exitCodeFor(laimaErr);
+  }
+
   const out = new Output(globals.format, opts.stdout, opts.stderr);
 
   if (globals.version) {
