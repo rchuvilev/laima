@@ -9,12 +9,14 @@
   "bin": { "laima": "./src/cli/index.ts" },
   "scripts": {
     "dev:cli": "bun run src/cli/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "./node_modules/.bin/tsc --noEmit",
     "test": "bun test tests/unit tests/contract",
     "test:integration": "bun test tests/integration",
     "test:all": "bun test tests",
     "build:cli": "bun build --compile --minify src/cli/index.ts --outfile dist/laima",
-    "verify": "bun run typecheck && bun run test:all"
+    "smoke": "sh scripts/smoke.sh",
+    "check:traceability": "sh scripts/check-traceability.sh",
+    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
