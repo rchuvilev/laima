@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Project, Step, Run, Artifact, LaimaEvent, RunState } from '../../contracts/types.ts';
+import type { Project, Step, Run, Artifact, LaimaEvent, RunState, Modality } from '../../contracts/types.ts';
 import { LaimaError, toLaimaError } from '../../contracts/errors.ts';
 import { validateParameters, applyParameterDefaults } from '../../contracts/validate.ts';
 import type { ProjectLayout } from '../paths.ts';
@@ -85,9 +85,27 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   }
 
   // ---- 2. Resolve inputs --------------------------------------------------
-  const { scan, upstream } = await resolveInputs(layout, project, step);
-  validateMode(scan, step.input.mode);
-  const modality = resolveModality(scan, step.input.modality);
+  // In --dry-run the point is to PLAN, so an upstream that has not run yet is
+  // a reported blocker rather than a thrown error: otherwise dry-running a
+  // fresh multi-step workflow could never show more than its first step.
+  const inputBlockers: string[] = [];
+  let scan: ScanResult;
+  let upstream: Artifact[];
+  try {
+    ({ scan, upstream } = await resolveInputs(layout, project, step));
+  } catch (err) {
+    if (!opts.dryRun) throw err;
+    const le = toLaimaError(err);
+    inputBlockers.push(le.message);
+    scan = { root: layout.root, files: [], skipped: [], totalBytes: 0, modalities: [], truncated: false };
+    upstream = [];
+  }
+
+  let modality: Modality | 'unresolved' = 'unresolved';
+  if (inputBlockers.length === 0) {
+    validateMode(scan, step.input.mode);
+    modality = resolveModality(scan, step.input.modality);
+  }
 
   // ---- 3. Resolve the recipe ---------------------------------------------
   const { recipe, rankingNote } = await resolveRecipe(step, scan, opts.allowCandidate ?? false);
@@ -138,7 +156,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   // ---- 7. Dry run ---------------------------------------------------------
   if (opts.dryRun) {
     const prepare = await adapter.prepare(buildCtx());
-    const blockers: string[] = [];
+    const blockers: string[] = [...inputBlockers];
     if (!probe.available) blockers.push(probe.reason ?? `engine "${recipe.engineId}" is unavailable`);
     if (!prepare.ready) blockers.push(prepare.reason ?? 'dependencies are not installed');
     if (!isVerified(recipe) && !opts.allowCandidate) {
