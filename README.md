@@ -33,13 +33,23 @@ prose:
 ## Install
 
 ```sh
+npx laima doctor        # no install step; needs Bun on PATH
+```
+
+**Bun is a hard requirement**, not a preference: laima runs TypeScript directly
+and uses Bun's process and filesystem APIs. If it is missing, the launcher says
+so and exits 3 rather than failing with a cryptic `env: bun` error.
+
+```sh
+curl -fsSL https://bun.sh/install | bash      # or: brew install oven-sh/bun/bun
+```
+
+From a checkout, for development:
+
+```sh
 git clone https://github.com/rchuvilev/laima.git
 cd laima
 npm install          # see docs/STATUS.md for why npm and not bun install
-
-# For the GUI only: fetch the Neutralino binaries and client library.
-# They are not vendored; `neu` comes from `npm i -g @neutralinojs/neu`.
-neu update
 ```
 
 ## Quickstart
@@ -77,8 +87,23 @@ stdout stays machine-parseable.
 ## The GUI
 
 ```sh
-npm run dev:ui     # builds the bundle and launches the Neutralino window
-npm run package    # compiled CLI + minified UI + a native app bundle
+npx laima ui       # installed: fetches the WebView runtime once, with consent
+npm run dev:ui     # from a checkout: builds the bundle and opens the window
+```
+
+The window needs a Neutralino WebView binary (~16 MB). It is **not** bundled —
+seven platforms would mean every CLI user downloading six they cannot run — so
+`laima ui` fetches the one for this machine on first use and **refuses without
+explicit consent**, printing what it would fetch, from where, and under which
+licence:
+
+```
+$ npx laima ui --non-interactive
+  what      Neutralino binaries (~16 MB), including neutralino-mac_arm64
+  from      github.com/neutralinojs/neutralinojs releases, via @neutralinojs/neu
+  licence   MIT
+laima has NOT verified a digest for these binaries; the upstream tool fetches them.
+error [E_APPROVAL_REQUIRED]: downloading the Neutralino WebView runtime needs explicit approval
 ```
 
 Three columns — Input, Inference, Output — with project tabs above and the
@@ -135,7 +160,7 @@ sh scripts/smoke.sh        # end-to-end against the real CLI
 npm run verify             # all of the above + traceability + the UI bundle
 ```
 
-Measured on the development machine: **178 tests / 809 assertions, 0 failures**,
+Measured on the development machine: **194 tests / 872 assertions, 0 failures**,
 and `SMOKE PASSED` across 14 sections.
 
 ## Documentation

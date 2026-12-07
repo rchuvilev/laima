@@ -2,12 +2,11 @@
   "name": "laima",
   "version": "0.1.0",
   "private": false,
-  "description": "Local-first, filesystem-native multimodal AI automation studio. Bun/TypeScript CLI is the authoritative interface.",
+  "description": "Local-first, filesystem-native multimodal AI automation studio. CLI-first, with an optional desktop GUI.",
   "license": "MIT",
   "type": "module",
-  "module": "src/cli/index.ts",
   "bin": {
-    "laima": "./src/cli/index.ts"
+    "laima": "bin/laima.mjs"
   },
   "scripts": {
     "dev": "npm run dev:ui",
@@ -16,11 +15,9 @@
     "typecheck": "./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/tsc -p src/ui --noEmit",
     "test": "bun test tests/unit tests/contract",
     "test:integration": "bun test tests/integration",
-    "test:all": "bun test tests",
-    "build:cli": "bun build --compile --minify src/cli/index.ts --outfile dist/laima",
     "build:ui": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm",
     "build:ui:prod": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm --minify",
-    "package": "npm run build:cli && npm run build:ui:prod && neu build --release",
+    "prepack": "npm run build:ui:prod",
     "smoke": "sh scripts/smoke.sh",
     "check:traceability": "sh scripts/check-traceability.sh",
     "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui"
@@ -29,13 +26,47 @@
     "@types/bun": "1.4.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "5.9.3"
   },
   "engines": {
-    "bun": ">=1.2.0"
+    "bun": ">=1.2.0",
+    "node": ">=18"
   },
-  "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+  "keywords": [
+    "cli",
+    "local-first",
+    "automation",
+    "multimodal",
+    "bun",
+    "workflow",
+    "ai"
+  ],
+  "homepage": "https://github.com/rchuvilev/laima#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rchuvilev/laima.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rchuvilev/laima/issues"
+  },
+  "files": [
+    "bin/laima.mjs",
+    "src/cli",
+    "src/core",
+    "src/contracts",
+    "ui/index.html",
+    "ui/styles.css",
+    "ui/js/app.js",
+    "ui/js/neutralino.js",
+    "neutralino.config.json",
+    "docs/CLI.md",
+    "docs/STATUS.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "optionalDependencies": {
+    "@neutralinojs/neu": "^11.8.0"
   }
 }

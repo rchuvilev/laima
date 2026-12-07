@@ -17,6 +17,7 @@ import {
   runCommand, runStatus, runHistory, artifactList, contextScan, systemInfo, doctor, inferCommand,
 } from './commands/run.ts';
 import { makeRequestCommand } from './commands/request.ts';
+import { uiCommand } from './commands/ui.ts';
 
 export const VERSION = '0.1.0';
 
@@ -31,6 +32,7 @@ export function buildRouter(): Router {
     // The GUI transport dispatches through this same router, so it is built
     // from the same factory rather than holding a second command table.
     makeRequestCommand(buildRouter, VERSION),
+    uiCommand,
   );
 }
 

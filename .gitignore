@@ -5,12 +5,15 @@ tmp/
 *.log
 .DS_Store
 
-# Neutralino assets fetched by `neu update` — binaries for every platform plus
-# the client library and its types. Regenerable, large, and not ours to vendor.
-bin/
-ui/js/neutralino.js
+# Neutralino platform binaries (~16MB), fetched by `neu update` on explicit
+# consent at first `laima ui`. Too large to vendor; `bin/laima.mjs` is ours.
+bin/neutralino-*
 ui/js/neutralino.d.ts
 .tmp/
+
+# NOT ignored: ui/js/neutralino.js — 15KB MIT client library, pinned to the
+# clientVersion in neutralino.config.json. The GUI cannot start without it, so
+# it is vendored rather than fetched.
 
 # Built UI bundle (`npm run build:ui`).
 ui/js/app.js

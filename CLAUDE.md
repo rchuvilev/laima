@@ -12,7 +12,7 @@ execution.
 
 ```sh
 npm install                 # NOT `bun install` — see docs/STATUS.md "Known environment findings"
-neu update                  # GUI only: fetch Neutralino binaries + client lib (not vendored)
+bun run src/cli/index.ts ui --install-only --yes   # GUI only: fetch the WebView runtime
 npm run typecheck           # strict tsc for the CLI AND src/ui (two tsconfigs)
 npm test                    # unit + contract (bun test tests/unit tests/contract)
 npm run test:integration    # real runner + real CLI processes
@@ -24,9 +24,12 @@ bun test tests -t 'stale revision is refused'    # one test by name
 
 bun run src/cli/index.ts <command> [flags]       # run the CLI from a checkout
 npm run dev:ui                                   # build the bundle and launch the GUI
-npm run build:cli                                # compiles ./dist/laima
-npm run package                                  # CLI + minified UI + native app bundle
+npm pack                                         # prepack builds the UI; inspect with --dry-run
 ```
+
+Distribution is `npx laima`; Bun is a hard prerequisite and `bin/laima.mjs` (plain
+Node, builtin imports only) re-execs it. There is no compiled-binary or standalone
+app-bundle build any more — a contract test fails if a script references one.
 
 Runtime is Bun; only the installer is npm. Tests are `bun:test` with real temp dirs
 (`mkdtemp`) — adapters and the filesystem are not mocked.
@@ -69,6 +72,9 @@ the answer is a new CLI command, not a shortcut.
   is a long-lived process that frames JSON requests onto the **same router**. It is a
   framing layer — never add a use case here. Each request gets `request.accepted` →
   events → exactly one `request.result`/`request.error`, tagged with its id.
+- **`laima ui`** launches the GUI and fetches the ~16 MB WebView runtime on first use
+  behind `requireApproval`. Never make that download implicit. The `neu` lookup walks
+  parent dirs because npm hoists optional deps to the top-level `node_modules`.
 - **A step has no "type" field.** A script step is the `script` task pinned to
   `bun-script-transform`; an agent step is a text task pinned to a `claude-code-*` or
   `codex-*` recipe. Do not add a `kind` to the schema — taskId + selection already

@@ -4,8 +4,8 @@ Run `laima <command> --help` for the authoritative, generated flag list. This
 document covers the contract: formats, exit codes and events.
 
 ```sh
-bun run src/cli/index.ts <command> [flags]      # from a checkout
-laima <command> [flags]                          # after `npm run build:cli`
+npx laima <command> [flags]                      # installed from npm (needs Bun on PATH)
+bun run src/cli/index.ts <command> [flags]       # from a checkout
 ```
 
 ## Global flags
@@ -96,9 +96,10 @@ version is refused so a model cannot change underneath you.
 | `model list` | Model variants and installation state |
 | `model plan-install` | Errors rather than fabricating a plan — see docs/STATUS.md |
 
-### transport
+### interface
 | Command | Purpose |
 |---|---|
+| `ui` | Launch the GUI. Fetches the WebView runtime on first use, with consent; `--install-only` fetches without opening a window. |
 | `request` | Long-lived JSONL transport used by the GUI. See below. |
 
 ### execution

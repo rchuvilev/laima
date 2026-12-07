@@ -18,12 +18,13 @@ reproducible command demonstrates it.
 | Check | Command | Result |
 |---|---|---|
 | Strict typecheck | `npm run typecheck` | **0 errors** |
-| Unit + contract tests | `npm test` | **138 pass / 0 fail** |
+| Unit + contract tests | `npm test` | **154 pass / 0 fail** |
 | Integration tests | `npm run test:integration` | **40 pass / 0 fail** |
-| Total | `bun test tests` | **178 pass / 0 fail, 809 assertions** |
+| Total | `bun test tests` | **194 pass / 0 fail, 872 assertions** |
 | End-to-end CLI | `sh scripts/smoke.sh` | **SMOKE PASSED** (14 sections) |
-| UI bundle | `npm run build:ui` | **26 modules bundled** |
+| UI bundle | `npm run build:ui` | **23 modules, 0.48 MB minified** |
 | GUI launches and reaches the CLI | `npm run dev:ui` | **window renders; transport child process confirmed** |
+| Published package installs and runs | `npm pack` + `npm i ./laima-0.1.0.tgz` | **250 kB / 49 files; `laima --version`, a real pipeline, and `laima ui` all work from the tarball** |
 
 The typecheck result was proven with a positive control: injecting
 `const broken: number = "not a number"` produced `TS2322`, and removing it
@@ -42,7 +43,7 @@ returned to clean — so zero errors is a real pass, not a misconfigured no-op.
 | 4 — native/JS vertical slices | llama.cpp, whisper.cpp, sd.cpp, ONNX | **Not done.** Three real adapters are written: FFmpeg, Claude Code and Codex. All three are unqualified (candidate). |
 | 5 — extended modality coverage | Music, 3D, time series, streaming | **Not done.** Declared in the catalog as `candidate`, implemented by nothing. |
 | 6 — Neutralino React UI | GUI | **Partial.** The three-column workspace, project/step tabs, CLI panel and status bar are implemented in `src/ui` and run. U08 (install dialog) and U09 (system manager) are absent; previews are text-only. Detail below. |
-| 7 — hardening and release | Acceptance, packaging, signing | **Not done.** |
+| 7 — hardening and release | Acceptance, packaging, signing | **Partial.** The npm package is real and verified end to end from its own tarball (see ADR 0005). Signing, notarisation and a clean-machine test on Linux/Windows are **not done**. |
 
 ---
 
@@ -205,10 +206,13 @@ These are implemented *as refusals*, which is the specified behaviour:
   `claude` or `codex` can actually answer would mean making a billable call,
   so `prepare()` checks only that the binary exists and lets the agent fail
   loudly with its own message if it is not signed in.
-- **`laima ui` still does not exist** as a command. The GUI is launched with
-  `npm run dev:ui` (or the packaged `laima-ui` binary from `npm run package`);
-  a `ui` subcommand that shelled out to a binary that may not be built would
-  be a worse lie than its absence.
+- **`laima ui` exists and is real.** It launches the GUI, and on first use it
+  refuses to download the ~16 MB Neutralino runtime without explicit consent
+  (`E_APPROVAL_REQUIRED`, exit 4), printing what would be fetched, from where,
+  and under which licence. It also states plainly that laima has verified no
+  digest for those binaries — the upstream `neu` tool is what vouches for them.
+  Verified from the published tarball: refusal downloads nothing; `--yes`
+  installs and the window opens.
 
 ---
 
@@ -242,8 +246,19 @@ Listed so no reader over-reads the status table:
   POSIX shells; on Windows the client refuses with `E_UNAVAILABLE` rather than
   guessing at `cmd.exe` quoting around a process launch.
 - **The GUI has not been tested on Linux or Windows.** It was launched and
-  observed on macOS/arm64 only. The Neutralino binaries for the other
-  platforms are downloaded by `neu update` but nothing here has run them.
+  observed on macOS/arm64 only. `neu update` fetches the binaries for the other
+  platforms but nothing here has run them, and `laima ui` returns
+  `E_INCOMPATIBLE` for a platform/arch Neutralino does not ship at all.
+- **Bun is a hard requirement of the published package.** `bin/laima.mjs` is
+  plain Node and exists only to give a machine without Bun a sentence that says
+  what to install, instead of `env: bun: No such file or directory`. laima runs
+  TypeScript directly and uses Bun's process and filesystem APIs; there is no
+  Node-native build.
+- **The minified bundle was verified functionally, not visually.** The window
+  spawns its CLI transport child only after React mounts and the boot effect
+  runs, so the minified bundle demonstrably parses, mounts and reaches the CLI
+  — but the screenshot taken at that moment caught other windows in front, so
+  nobody has looked at the minified build's pixels.
 - **No automated UI test exists.** The pure logic underneath it is tested —
   shell quoting, line framing, and the transport end to end against the real
   CLI process — but nothing clicks a button. The rendering evidence is a human

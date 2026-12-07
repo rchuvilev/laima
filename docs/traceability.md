@@ -35,7 +35,7 @@ nothing below claims one.
 | U05 | `widgets/output-panel` — directory, collision policy, expected formats vs the actual manifest, open folder, preview | launched and observed | **PARTIAL** — "use as next input" opens the add-step dialog rather than rewiring an existing step |
 | U06 | `app/App.tsx` toolbar — run step/all/outdated/dry-run, Stop via `request` cancel, live event log, errors with the CLI's own hint | transport cancel path in `tests/integration/script-and-transport.test.ts` | **PARTIAL** — `--from`/`--to` ranges are in the CLI and the argv builder but have no control in the toolbar |
 | U07 | `shared/cli/argv.ts` `shellJoin`/`displayCommand`, `widgets/cli-panel` copy button; every action is an argv array sent to the real CLI | `tests/unit/ui-argv.test.ts` (quoting, injection payloads, empty string); ADR 0003 | **DONE** |
-| U08 | The refusal path only: `E_APPROVAL_REQUIRED` and `model plan-install` erroring rather than fabricating a plan | `tests/contract` | **NOT DONE** — there is no install dialog, because there is no verified download set to show in one |
+| U08 | The refusal path, plus one real consented install: `laima ui` prints what it would fetch, from where and under which licence, then refuses without `--yes`. `model plan-install` still errors rather than fabricating a plan. | verified from the published tarball; `tests/contract` | **PARTIAL** — the consent flow exists for the WebView runtime only, on the CLI, not as a GUI dialog, and no model or engine has a verified download set |
 | U09 | `system info`, `doctor`, `engine list` exist in the CLI and are reachable over the transport | CLI tests | **NOT DONE in the GUI** — no manager screen; uninstall and benchmark are not implemented at all |
 | U10 | `shared/storage/prefs.ts` — localStorage holds open tabs, active ids, column ratios and theme, and nothing else; project state is always reloaded from the CLI | code review; defensive parsing on read | **DONE** |
 | U11 | `app/PreviewDialog.tsx` — size-checked text preview with a 512 KiB cap, rendered as text inside `<pre>`, anything else opens externally | launched and observed | **PARTIAL** — text/JSON only; image, audio, video and 3D previews are not implemented |
@@ -112,7 +112,7 @@ nothing below claims one.
 | ID | Status |
 |---|---|
 | N01 | **DONE** — strict TS throughout (the UI has its own tsconfig for DOM/JSX). Runtime dependencies: react and react-dom, required by the specification's GUI stack (ADR 0003). Neutralino binaries are fetched by `neu update`, not vendored. |
-| N02 | **PARTIAL** — `build:cli` compiles the CLI and `npm run package` produces a Neutralino bundle (`neu build` verified to succeed). Signing, notarisation and a clean-machine smoke test are unverified; the GUI has only been run on macOS/arm64. |
+| N02 | **PARTIAL** — published as an npm package and verified end to end from its own tarball: install, `--version`, a real pipeline, and `laima ui` (ADR 0005). Signing, notarisation and a clean-machine test on Linux/Windows are unverified; the GUI has only been run on macOS/arm64. |
 | N03 | **DONE** — stable error codes, bounded logs and output buffers, no silent failure |
 | N04 | **PARTIAL** — README, STATUS, ARCHITECTURE, CLI, four ADRs and this matrix exist; the platform/recipe matrix is the honest "1 of 23 families" statement |
 | N05 | **PARTIAL** — every control is a native DOM element with an associated label, tabs carry `role="tab"`/`aria-selected`, dialogs are native `<dialog>` (platform focus trap and Escape), errors use `role="alert"` and the log `role="log"`, and focus-visible outlines are explicit. **No screen reader or keyboard-only audit has been run**, so this is not DONE. |
@@ -128,6 +128,8 @@ are listed so the matrix stays a complete account of what exists.
 | Shared line framing | `contracts/jsonl.ts` — `LineSplitter` + `JsonlParser`, used by the CLI's stdin reader and the WebView alike | 14 tests in `tests/unit/jsonl.test.ts` (split multi-byte chars, byte-at-a-time, CRLF, over-long line cap) | **DONE** |
 | Script steps | `core/engines/bun-script.ts`, task `script`, recipe `bun-script-transform`; ADR 0004 | 9 tests + smoke §12–14 | **DONE** — laima's side of it; a user's script is never qualified |
 | Coding agents as models | `core/engines/agent.ts` — `claude-code` and `codex`, 6 recipes; ADR 0004 | version probe only | **PARTIAL** — written and detected, never run. Candidate by design: inference is billable and leaves the machine |
+| npx distribution | `bin/laima.mjs` launcher, `files`/`bin`/`engines`, `prepack`; ADR 0005 | 9 tests in `tests/contract/packaging.test.ts`; manual install from the tarball | **DONE** |
+| `laima ui` | `cli/commands/ui.ts` — platform binary selection, hoist-aware `neu` lookup, consent-gated runtime install | 7 tests in `tests/unit/ui-launch.test.ts`; verified from the tarball | **DONE** |
 
 ## Orphan check
 
