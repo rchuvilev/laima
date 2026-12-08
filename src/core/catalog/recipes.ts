@@ -1,4 +1,4 @@
-import type { Recipe, SystemRequirements, Qualification, JsonSchema } from '../../contracts/types.ts';
+import type { Recipe, SystemRequirements, Qualification, JsonSchema, Dependency } from '../../contracts/types.ts';
 import { getTask } from './tasks.ts';
 import { LaimaError } from '../../contracts/errors.ts';
 
@@ -216,7 +216,58 @@ interface CandidateSpec {
   parameters?: JsonSchema;
   modelVariantId?: string;
   preprocess?: string[];
+  dependencies?: Dependency[];
+  estimatedPeakMemoryBytes?: number | null;
 }
+
+const MIB = 1024 ** 2;
+
+/**
+ * VisionPsy2 (Tether AI Research / QVAC), Apache-2.0, sub-1B on-device VLM.
+ *
+ * These dependency records are the only ones in the catalog with real pinned
+ * revisions, because the repository metadata was actually fetched and checked:
+ * Apache-2.0, ungated, and the exact file names and byte sizes below came from
+ * the HF model API, not from the announcement post. The `revision` is the
+ * repository commit sha at the time of verification.
+ *
+ * sha256 is deliberately ABSENT: the HF blob API did not return LFS oids for
+ * these files, and inventing a digest would defeat the point of having one.
+ * The installer must therefore treat integrity as unverified-at-source and say
+ * so (M07) rather than implying a checksum it never had.
+ *
+ * A VLM in llama.cpp needs BOTH the LM weights and the mmproj vision
+ * projector; either alone cannot run.
+ */
+const visionPsy2Deps = (size: '490M' | '850M', revision: string, lmMiB: number): Dependency[] => [
+  {
+    id: `visionpsy2-${size.toLowerCase()}-lm`,
+    kind: 'weights',
+    source: `https://huggingface.co/qvac/VisionPsy2-${size}-GGUF`,
+    revision,
+    files: [{ path: `VisionPsy2-${size}-q4_k_m-imat.gguf`, bytes: Math.round(lmMiB * MIB) }],
+    license: 'Apache-2.0',
+  },
+  {
+    id: `visionpsy2-${size.toLowerCase()}-mmproj`,
+    kind: 'weights',
+    source: `https://huggingface.co/qvac/VisionPsy2-${size}-GGUF`,
+    revision,
+    files: [{ path: `mmproj-VisionPsy2-${size}-q8.gguf`, bytes: Math.round(108.3 * MIB) }],
+    license: 'Apache-2.0',
+  },
+];
+
+const VLM_PARAMS: JsonSchema = {
+  type: 'object',
+  properties: {
+    prompt: { type: 'string', title: 'Question asked about each image', default: 'Describe this image.' },
+    maxTokens: { type: 'integer', title: 'Max new tokens', default: 256, minimum: 1, maximum: 4096 },
+    temperature: { type: 'number', title: 'Temperature (0 = greedy, as benchmarked)', default: 0, minimum: 0, maximum: 2 },
+    threads: { type: 'integer', title: 'CPU threads', default: 4, minimum: 1, maximum: 128 },
+  },
+  additionalProperties: false,
+};
 
 const CANDIDATE_SPECS: CandidateSpec[] = [
   {
@@ -294,6 +345,54 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 1024 ** 3, minDiskBytes: 256 * 1024 ** 2,
   },
   {
+    id: 'visionpsy2-490m-captioning', title: 'VisionPsy2-490M image captioning (llama.cpp GGUF)',
+    taskId: 'image-captioning', modalityId: 'image-to-text',
+    engineId: 'llama-cpp-mtmd', engineVersion: '>=b4500',
+    modelVariantId: 'VisionPsy2-490M-q4_k_m-imat',
+    license: 'Apache-2.0 (both engine and weights)',
+    notes: 'Weights verified Apache-2.0 and ungated on HuggingFace, with pinned revision and file sizes (~341 MiB: 233 MiB LM + 108 MiB mmproj). NOT qualified: llama-mtmd-cli is absent here and upstream ships no musl/aarch64 build, so no inference has been run.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 512 * MIB,
+    estimatedPeakMemoryBytes: Math.round(0.8 * 1024 ** 3),
+    parameters: VLM_PARAMS,
+    dependencies: visionPsy2Deps('490M', 'd0297c2326354ebd044c1c6e0339bd5efedd7f56', 233.0),
+  },
+  {
+    id: 'visionpsy2-850m-captioning', title: 'VisionPsy2-850M image captioning (llama.cpp GGUF)',
+    taskId: 'image-captioning', modalityId: 'image-to-text',
+    engineId: 'llama-cpp-mtmd', engineVersion: '>=b4500',
+    modelVariantId: 'VisionPsy2-850M-q4_k_m-imat',
+    license: 'Apache-2.0 (both engine and weights)',
+    notes: 'Quality-focused sibling of the 490M (~550 MiB total). Same verification status: licence and files confirmed, inference NOT run here.',
+    minMemoryBytes: Math.round(1.5 * 1024 ** 3), minDiskBytes: 768 * MIB,
+    estimatedPeakMemoryBytes: Math.round(1.2 * 1024 ** 3),
+    parameters: VLM_PARAMS,
+    dependencies: visionPsy2Deps('850M', '3a168bfe746bed171d34199423356138ca6a761c', 442.3),
+  },
+  {
+    id: 'visionpsy2-490m-vqa', title: 'VisionPsy2-490M visual question answering (llama.cpp GGUF)',
+    taskId: 'visual-question-answering', modalityId: 'image-to-text',
+    engineId: 'llama-cpp-mtmd', engineVersion: '>=b4500',
+    modelVariantId: 'VisionPsy2-490M-q4_k_m-imat',
+    license: 'Apache-2.0 (both engine and weights)',
+    notes: 'Same weights as the captioning recipe; differs only in taking an explicit query port. NOT qualified here.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 512 * MIB,
+    estimatedPeakMemoryBytes: Math.round(0.8 * 1024 ** 3),
+    parameters: VLM_PARAMS,
+    dependencies: visionPsy2Deps('490M', 'd0297c2326354ebd044c1c6e0339bd5efedd7f56', 233.0),
+  },
+  {
+    id: 'visionpsy2-850m-document-ocr', title: 'VisionPsy2-850M document/chart reading (llama.cpp GGUF)',
+    taskId: 'ocr', modalityId: 'image-to-text',
+    engineId: 'llama-cpp-mtmd', engineVersion: '>=b4500',
+    modelVariantId: 'VisionPsy2-850M-q4_k_m-imat',
+    license: 'Apache-2.0 (both engine and weights)',
+    notes: 'Vendor reports 95.6 DocVQA / 81.2 ChartQA. Those are the VENDOR\'s numbers, measured in-house, not reproduced here — which is why this stays candidate and contributes no quality prior to ranking.',
+    minMemoryBytes: Math.round(1.5 * 1024 ** 3), minDiskBytes: 768 * MIB,
+    estimatedPeakMemoryBytes: Math.round(1.2 * 1024 ** 3),
+    parameters: VLM_PARAMS,
+    dependencies: visionPsy2Deps('850M', '3a168bfe746bed171d34199423356138ca6a761c', 442.3),
+  },
+  {
     id: 'sd-cpp-text-to-image', title: 'stable-diffusion.cpp text to image',
     taskId: 'text-to-image', modalityId: 'text-to-image',
     engineId: 'stable-diffusion-cpp', engineVersion: 'candidate',
@@ -358,17 +457,19 @@ function expandCandidate(spec: CandidateSpec): Recipe {
       minMemoryBytes: spec.minMemoryBytes ?? ANY_PLATFORM.minMemoryBytes,
       minDiskBytes: spec.minDiskBytes ?? ANY_PLATFORM.minDiskBytes,
     },
-    dependencies: [],
+    dependencies: spec.dependencies ?? [],
     parameters: spec.parameters ?? NO_PARAMS,
     preprocess: spec.preprocess ?? [],
     postprocess: [],
     adapterId: spec.engineId,
     license: spec.license,
     qualification: candidateQual(spec.notes),
-    // Unknown is null, never an invented number (M03).
+    // Unknown is null, never an invented number (M03). A vendor's published
+    // benchmark is NOT a measurement by laima, so it does not become a prior:
+    // it would otherwise rank an unrun recipe above a verified one.
     qualityPrior: null,
     speedPrior: null,
-    estimatedPeakMemoryBytes: spec.minMemoryBytes ?? null,
+    estimatedPeakMemoryBytes: spec.estimatedPeakMemoryBytes ?? spec.minMemoryBytes ?? null,
   };
 }
 

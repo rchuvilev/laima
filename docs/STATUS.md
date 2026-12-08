@@ -69,8 +69,8 @@ distinction the specification demands.
 
 ## What is declared but NOT implemented
 
-The catalog declares **56 tasks across 23 families** and **15 recipes — 5
-verified builtin, 10 candidate**. Every one of those 10 is `candidate` with
+The catalog declares **56 tasks across 23 families** and **19 recipes — 5
+verified builtin, 14 candidate**. Every one of those 14 is `candidate` with
 `qualityPrior: null`
 and `speedPrior: null`. They are visible so the intended surface is honest,
 and they are unrunnable so the surface is not a lie.
@@ -81,6 +81,34 @@ executable recipe for release*), this build covers **1 of 23 families**
 rather than hidden.** Closing it requires downloading engines and multi-gigabyte
 model weights, which the specification forbids doing without explicit
 authorisation.
+
+### The closest family to becoming real: vision
+
+Four `visionpsy2-*` recipes wrap **VisionPsy2** (Tether AI Research / QVAC),
+a sub-1B on-device VLM. They are the only catalog entries carrying **real
+pinned dependencies**, because the repository metadata was fetched and checked
+rather than taken from the announcement:
+
+- licence **Apache-2.0**, ungated — confirmed via the HF model API
+- exact revisions `d0297c23…` (490M) and `3a168bfe…` (850M)
+- exact files and sizes: `VisionPsy2-490M-q4_k_m-imat.gguf` 233 MiB +
+  `mmproj-VisionPsy2-490M-q8.gguf` 108 MiB ≈ **341 MiB total**
+- driven by `llama-mtmd-cli` (**not** `llama-cli` — a VLM needs the `--mmproj`
+  projector alongside the LM weights)
+
+They remain **candidate**, because:
+
+1. `llama-mtmd-cli` is not installed here and upstream publishes no
+   musl/aarch64 build, so **no inference has been run**;
+2. `sha256` is deliberately **absent** — the HF blob API returned no LFS oids
+   for these files, and fabricating a digest would defeat the purpose of
+   having one. The installer must report integrity as unverified-at-source.
+
+The vendor's published scores (95.6 DocVQA, 81.2 ChartQA, 69.30 across 26
+benchmarks) are recorded in the recipe notes as **the vendor's numbers**, and
+contribute **nothing** to ranking: `qualityPrior` stays `null`. A vendor
+benchmark is not a measurement by laima, and letting it act as one would rank
+an unrun recipe above a verified one.
 
 ### Deliberate refusals
 

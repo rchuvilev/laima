@@ -53,6 +53,18 @@ export const ENGINES: Engine[] = [
     homepage: 'https://github.com/ggml-org/llama.cpp',
   },
   {
+    id: 'llama-cpp-mtmd',
+    title: 'llama.cpp multimodal CLI (llama-mtmd-cli)',
+    kind: 'native-cli',
+    // VLMs in llama.cpp are driven by llama-mtmd-cli, NOT llama-cli: it is the
+    // binary that accepts an --mmproj projector alongside the LM weights.
+    binary: 'llama-mtmd-cli',
+    versionArgs: ['--version'],
+    versionPattern: 'version: (\\S+)',
+    license: 'MIT',
+    homepage: 'https://github.com/ggml-org/llama.cpp',
+  },
+  {
     id: 'whisper-cpp',
     title: 'whisper.cpp',
     kind: 'native-cli',
