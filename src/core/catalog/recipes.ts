@@ -211,6 +211,7 @@ interface CandidateSpec {
   license: string;
   notes: string;
   os?: SystemRequirements['os'];
+  arch?: SystemRequirements['arch'];
   minMemoryBytes?: number | null;
   minDiskBytes?: number | null;
   parameters?: JsonSchema;
@@ -264,6 +265,56 @@ const VLM_PARAMS: JsonSchema = {
     prompt: { type: 'string', title: 'Question asked about each image', default: 'Describe this image.' },
     maxTokens: { type: 'integer', title: 'Max new tokens', default: 256, minimum: 1, maximum: 4096 },
     temperature: { type: 'number', title: 'Temperature (0 = greedy, as benchmarked)', default: 0, minimum: 0, maximum: 2 },
+    threads: { type: 'integer', title: 'CPU threads', default: 4, minimum: 1, maximum: 128 },
+  },
+  additionalProperties: false,
+};
+
+/**
+ * Irodori-TTS v5 weights, as fetched by irodori-cpu's own `pull`.
+ *
+ * Unlike every other dependency record in this catalog, these carry a real
+ * sha256. irodori-cpu pins repository + revision + byte size + SHA-256 in
+ * tools/models.cpp and REFUSES a file whose digest differs; each value below
+ * was checked against the HF `paths-info` API at that exact revision, where
+ * the LFS oid and size matched byte for byte. The `revision` is also the
+ * repository's head sha at the time of verification.
+ *
+ * Both repositories are MIT and ungated (`gated: false`), verified via the
+ * HF model API rather than read off the model card.
+ */
+const irodoriDeps = (
+  id: string,
+  repository: string,
+  revision: string,
+  file: string,
+  bytes: number,
+  sha256: string,
+): Dependency[] => [
+  {
+    id,
+    kind: 'weights',
+    source: `https://huggingface.co/${repository}`,
+    revision,
+    files: [{ path: file, bytes, sha256 }],
+    license: 'MIT',
+  },
+];
+
+/**
+ * Shared parameters. `precision` deliberately omits bf16/int8: irodori-cpu
+ * gates those on AVX512_BF16 / AVX512_VNNI in src/kernels/dispatch.cpp and
+ * throws on a CPU that lacks them, so offering them as a plain choice would
+ * hand the user a flag that dies at runtime on most machines. f32 is also the
+ * precision closest to the reference implementation.
+ */
+const IRODORI_PARAMS: JsonSchema = {
+  type: 'object',
+  properties: {
+    voice: { type: 'string', title: 'Path to a .voice.gguf, or "none" to let the model choose', default: 'none' },
+    instructions: { type: 'string', title: 'How to speak it (free text, Japanese)', default: '' },
+    speed: { type: 'number', title: 'Speaking rate', default: 1, minimum: 0.5, maximum: 2 },
+    seed: { type: 'integer', title: 'Seed', default: -1 },
     threads: { type: 'integer', title: 'CPU threads', default: 4, minimum: 1, maximum: 128 },
   },
   additionalProperties: false,
@@ -419,6 +470,76 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 1024 ** 3, minDiskBytes: 256 * 1024 ** 2,
   },
   {
+    /**
+     * The fast default. 4 denoising steps; no voice-caption support.
+     *
+     * x64-only, and that is a MEASUREMENT, not caution. Releases ship
+     * linux-x64 alone, and while the source does build on aarch64 (done here:
+     * cmake configure + build exit 0, `--version` prints 0.1.7, kernels-check
+     * passes), src/kernels/dispatch.cpp has no SIMD path off x86_64 and says
+     * so itself: "no kernels for this ISA yet, so the plain kernels run, far
+     * slower". attention-bench on this aarch64 device measured 2.0 GFLOP/s.
+     * Claiming arm64 would promise a build the user does not have, at a speed
+     * nobody has qualified.
+     */
+    id: 'irodori-cpu-tts-mf', title: 'Irodori-TTS v5-Small-MF speech synthesis (Japanese, CPU)',
+    taskId: 'text-to-speech', modalityId: 'text-to-audio',
+    engineId: 'irodori-cpu', engineVersion: '>=0.1.7',
+    license: 'Apache-2.0 (engine); MIT (weights)',
+    notes:
+      'Japanese only, and one request yields at most 60 s of audio (no streaming, no continuation). '
+      + 'Needs an irodori-cpu binary: official releases are linux-x64, so arm64 users must build from source. '
+      + 'Upstream reports RTFx 2.86 at f32 on 4 vCPU EPYC, but laima has measured nothing here, so no prior is set. '
+      + 'Ethics: the model card forbids imitating a person\'s voice without their consent.',
+    os: ['linux'], arch: ['x64'],
+    minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 2 * 1024 ** 3,
+    estimatedPeakMemoryBytes: null,
+    parameters: IRODORI_PARAMS,
+    dependencies: irodoriDeps(
+      'irodori-tts-v5-mf-q8-0',
+      'sakasegawa/Irodori-TTS-v5-Small-MF-GGUF',
+      '6b7f6db8ff613a2c176af66abca74abef3164246',
+      'Irodori-TTS-1.3B-MF-v5-Q8_0.gguf',
+      1_647_491_296,
+      '4f490910588f6ca63165a397c822f7435d438830bbcbb68b36682c96b163d507',
+    ),
+  },
+  {
+    /**
+     * The flexible one: 40 steps with guidance, and the only variant that
+     * accepts a voice caption ("a calm, low male voice"). Slower by design.
+     */
+    id: 'irodori-cpu-tts-v5', title: 'Irodori-TTS v5-Small speech synthesis with voice captions (Japanese, CPU)',
+    taskId: 'text-to-speech', modalityId: 'text-to-audio',
+    engineId: 'irodori-cpu', engineVersion: '>=0.1.7',
+    license: 'Apache-2.0 (engine); MIT (weights)',
+    notes:
+      'Japanese only, 60 s per request, linux-x64 binary required — the same limits as irodori-cpu-tts-mf. '
+      + 'Differs in using 40 steps with guidance, which upstream measures roughly 7x slower than the MF '
+      + 'variant (RTFx 0.397 vs 2.86 at f32). Use it when a voice has to be described in words rather than cloned '
+      + 'from a recording; --voice-caption works only on this variant.',
+    os: ['linux'], arch: ['x64'],
+    minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 2 * 1024 ** 3,
+    estimatedPeakMemoryBytes: null,
+    parameters: {
+      type: 'object',
+      properties: {
+        ...IRODORI_PARAMS.properties,
+        voiceCaption: { type: 'string', title: 'Describe the voice in words (Japanese)', default: '' },
+        steps: { type: 'integer', title: 'Denoising steps', default: 40, minimum: 1, maximum: 200 },
+      },
+      additionalProperties: false,
+    },
+    dependencies: irodoriDeps(
+      'irodori-tts-v5-q8-0',
+      'sakasegawa/Irodori-TTS-v5-Small-GGUF',
+      '2ee8d8a2446038ea34ef09d55f5c0ad51251af33',
+      'Irodori-TTS-1.3B-v5-Q8_0.gguf',
+      1_658_369_632,
+      'b7e32a22df96c0de6c720b8f1fefcb44e4f4f2660e8e55d1ca310e703ac6cda7',
+    ),
+  },
+  {
     id: 'realesrgan-upscale', title: 'Real-ESRGAN upscale (ncnn/Vulkan)',
     taskId: 'upscale', modalityId: 'image-to-image',
     engineId: 'realesrgan-ncnn', engineVersion: 'candidate',
@@ -454,6 +575,7 @@ function expandCandidate(spec: CandidateSpec): Recipe {
     requirements: {
       ...ANY_PLATFORM,
       ...(spec.os ? { os: spec.os } : {}),
+      ...(spec.arch ? { arch: spec.arch } : {}),
       minMemoryBytes: spec.minMemoryBytes ?? ANY_PLATFORM.minMemoryBytes,
       minDiskBytes: spec.minDiskBytes ?? ANY_PLATFORM.minDiskBytes,
     },

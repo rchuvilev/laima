@@ -116,6 +116,22 @@ export const ENGINES: Engine[] = [
     license: 'Apache-2.0',
     homepage: 'https://github.com/huggingface/transformers.js',
   },
+  {
+    /**
+     * irodori-cpu: a CPU-only runtime for Irodori-TTS v5-Small / v5-Small-MF.
+     *
+     * `--version` prints `irodori-cpu 0.1.7` — the pattern below was read off
+     * a binary built here, not guessed from the README.
+     */
+    id: 'irodori-cpu',
+    title: 'irodori-cpu (Irodori-TTS v5 on the CPU)',
+    kind: 'native-cli',
+    binary: 'irodori-cpu',
+    versionArgs: ['--version'],
+    versionPattern: 'irodori-cpu (\\S+)',
+    license: 'Apache-2.0',
+    homepage: 'https://github.com/nyosegawa/irodori-cpu',
+  },
 ];
 
 const BY_ID = new Map(ENGINES.map((e) => [e.id, e]));
