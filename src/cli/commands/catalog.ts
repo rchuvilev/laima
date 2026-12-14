@@ -237,9 +237,58 @@ export const modelPlanInstall: CommandDef = {
     const recipe = requireRecipe(requireStr(args, 'recipe'));
     const engine = ENGINES.find((e) => e.id === recipe.engineId);
 
-    // M07: a plan binds exact versions, URLs, digests and bytes. This build has
-    // no vetted download set for any third-party recipe, so instead of
-    // inventing URLs the plan reports precisely that.
+    // M07: a plan binds exact versions, URLs, digests and bytes. The rule is
+    // that laima must not INVENT those — not that it must refuse when it
+    // genuinely has them. A dependency carrying source + revision + path +
+    // bytes + sha256, each checked against the registry, is exactly the vetted
+    // download set M07 asks for, and refusing it would be its own dishonesty:
+    // the error would claim the data is missing while it sits in the record.
+    //
+    // Anything less than fully pinned still gets the refusal below.
+    const pinned = recipe.dependencies.filter((d) =>
+      d.kind === 'weights' && !!d.source && !!d.revision && d.revision !== 'main'
+      && d.files.length > 0
+      && d.files.every((f) => !!f.path && typeof f.bytes === 'number' && f.bytes > 0 && /^[0-9a-f]{64}$/.test(f.sha256 ?? '')));
+
+    if (pinned.length > 0 && pinned.length === recipe.dependencies.length) {
+      const downloads = pinned.flatMap((d) => d.files.map((f) => ({
+        dependencyId: d.id,
+        url: `${d.source}/resolve/${d.revision}/${f.path}`,
+        path: f.path,
+        bytes: f.bytes!,
+        sha256: f.sha256!,
+        license: d.license ?? null,
+        // The digest was verified at the source registry; laima has not itself
+        // downloaded the file, so integrity is "declared and verifiable",
+        // never "already checked on this machine".
+        integrity: 'sha256 pinned; verify after download',
+      })));
+      const totalBytes = downloads.reduce((a, d) => a + d.bytes, 0);
+
+      ctx.out.result('model plan-install', {
+        recipeId: recipe.id,
+        engineId: recipe.engineId,
+        downloads,
+        totalBytes,
+        // A plan is NOT a capability claim. The engine is still unqualified and
+        // the recipe is still a candidate; downloading weights changes neither.
+        engineMustBeInstalledByUser: true,
+        engineSource: engine?.homepage ?? null,
+        recipeVerified: isVerified(recipe),
+        approvalRequired: true,
+        note: 'This plan downloads nothing. The engine binary is not covered by it, and the recipe stays a candidate until it is qualified on this machine.',
+      }, {
+        text: () => [
+          `Plan for ${recipe.id} (${fmtBytes(totalBytes)} across ${downloads.length} file(s)):`,
+          ...downloads.map((d) => `  ${d.url}\n    ${fmtBytes(d.bytes)}  sha256:${d.sha256}  ${d.license ?? 'licence unknown'}`),
+          `Engine "${recipe.engineId}" is NOT part of this plan — install it from ${engine?.homepage ?? 'its upstream project'}.`,
+          'Nothing was downloaded. The recipe remains a candidate until qualified here.',
+        ].join('\n'),
+      });
+      return;
+    }
+
+    // No vetted download set for this recipe: refuse rather than invent one.
     throw new LaimaError('E_UNAVAILABLE', `no vetted installation plan exists for recipe "${recipe.id}"`, {
       hint: [
         `Engine "${recipe.engineId}" (${engine?.title ?? 'unknown'}) must be installed by you, from ${engine?.homepage ?? 'its upstream project'}.`,
