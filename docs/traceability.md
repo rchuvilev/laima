@@ -77,7 +77,7 @@ nothing below claims one.
 
 | ID | Implementation | Test | Status |
 |---|---|---|---|
-| M01 | 56 tasks across all 23 CATALOG.md families | contract “every family is represented” | **DONE** (declaration; see M09 for execution) |
+| M01 | 57 tasks across all 23 CATALOG.md families | contract “every family is represented” | **DONE** (declaration; see M09 for execution) |
 | M02 | `rankRecipes` hard constraints: task, mode, os, arch, engine, memory, disk | ranking paths exercised by `model recommend` | **DONE** |
 | M03 | Weighted scoring with per-component explanations; unmeasured → explicit prior + `confidence` | contract “unmeasured priors are null” | **DONE** |
 | M04 | `buildSystemProfile` / `detectEngines`; unknown is `null` and listed | contract “unknown rather than zero” | **PARTIAL** — benchmarking is not implemented |

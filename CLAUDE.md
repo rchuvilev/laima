@@ -155,7 +155,7 @@ Six recipes are verified: five deterministic builtins (`chunk`, `merge`, `index`
 qualifies laima's side of a script step only, never the user's script. The FFmpeg,
 Claude Code and Codex adapters are written but `candidate`: none has been run here,
 and the agents are billable and send content off the machine, so a free version probe
-is all the evidence that exists. 16 of 22 recipes and 22 of 23 task families have no
+is all the evidence that exists. 22 of 28 recipes and 22 of 23 task families have no
 qualified implementation.
 
 The GUI runs (launched and observed on macOS/arm64) but U08 install dialog, U09

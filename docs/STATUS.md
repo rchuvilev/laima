@@ -18,11 +18,11 @@ reproducible command demonstrates it.
 | Check | Command | Result |
 |---|---|---|
 | Strict typecheck | `npm run typecheck` | **0 errors** |
-| Unit + contract tests | `npm test` | **154 pass / 0 fail** |
+| Unit + contract tests | `npm test` | **168 pass / 0 fail** |
 | Integration tests | `npm run test:integration` | **40 pass / 0 fail** |
-| Total | `bun test tests` | **194 pass / 0 fail, 872 assertions** |
+| Total | `bun test tests` | **208 pass / 0 fail, 1065 assertions** |
 | End-to-end CLI | `sh scripts/smoke.sh` | **SMOKE PASSED** (14 sections) |
-| UI bundle | `npm run build:ui` | **23 modules, 0.48 MB minified** |
+| UI bundle | `npm run build:ui:prod` | **23 modules, 0.48 MB minified** |
 | GUI launches and reaches the CLI | `npm run dev:ui` | **window renders; transport child process confirmed** |
 | Published package installs and runs | `npm pack` + `npm i ./laima-0.1.0.tgz` | **250 kB / 49 files; `laima --version`, a real pipeline, and `laima ui` all work from the tarball** |
 
@@ -101,11 +101,11 @@ CLI lacks.
 
 ## What is declared but NOT implemented
 
-The catalog declares **TASKS_N tasks across FAMILIES_N families** and
-**RECIPES_N recipes — VERIFIED_N verified, CANDIDATE_N candidate**. Every one
-of those CANDIDATE_N is `candidate` with `qualityPrior: null` and
-`speedPrior: null`. They are visible so the intended surface is honest, and
-they are unrunnable without `--allow-candidate` so the surface is not a lie.
+The catalog declares **57 tasks across 23 families** and **28 recipes — 6
+verified, 22 candidate**. Every one of those 22 is `candidate` with
+`qualityPrior: null` and `speedPrior: null`. They are visible so the intended
+surface is honest, and they are unrunnable without `--allow-candidate` so the
+surface is not a lie.
 
 Against spec requirement **M09** (*every family must have a certified
 executable recipe for release*), this build covers **1 of 23 families**
