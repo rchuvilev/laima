@@ -21,3 +21,7 @@ ui/js/app.js.map
 
 # Bun writes this, but ADR 0002 makes package-lock.json the committed lockfile.
 bun.lock
+
+# Scratch laima projects created by poking the CLI/GUI from the repo root.
+/project/
+.idea/
