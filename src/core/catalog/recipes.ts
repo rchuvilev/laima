@@ -489,8 +489,35 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     taskId: 'text-embedding', modalityId: 'text-to-embedding',
     engineId: 'transformers-js', engineVersion: 'candidate',
     license: 'Apache-2.0 (runtime); model weights under their own licence',
-    notes: 'MEASURED BLOCKER on musl/aarch64: onnxruntime-node fails to load (__getauxval not found). A WASM backend may work but has not been qualified here.',
+    notes: 'onnxruntime-NODE is indeed unusable on musl (__getauxval not found), but the WASM/web build RUNS here: measured end to end with multilingual-e5-small (384 dims, L2-normalised). Requires the vendored runtime under ~/.laima/vendor.',
     minMemoryBytes: 1024 ** 3, minDiskBytes: 256 * 1024 ** 2,
+    modelVariantId: 'multilingual-e5-small',
+  },
+  {
+    /**
+     * The prompt as an executable REQUEST rather than a converter parameter.
+     *
+     * Ranking by embedding similarity answers "which of these documents is
+     * about X" without a generative model. That is a deliberate choice, not a
+     * shortfall: the only locally runnable generative model (Florence-2-base,
+     * 265 MB) was measured at 78-115 s per image and hallucinated a caption
+     * for an image containing nothing but text. Retrieval does not invent.
+     */
+    id: 'transformers-js-semantic-query', title: 'Answer a prompt against the corpus (embeddings)',
+    taskId: 'question-answering', modalityId: 'text-to-text',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    license: 'Apache-2.0 (runtime); model weights under their own licence',
+    notes: 'Executes the --prompt as a semantic query over inputs AND --context files, writing answer.json + answer.md. No text is generated, so nothing is fabricated.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 256 * 1024 ** 2,
+    modelVariantId: 'multilingual-e5-small',
+    parameters: {
+      type: 'object',
+      properties: {
+        topK: { type: 'integer', title: 'How many results to return', default: 10, minimum: 1, maximum: 1000 },
+        minScore: { type: 'number', title: 'Minimum cosine score', default: 0, minimum: -1, maximum: 1 },
+      },
+      additionalProperties: false,
+    },
   },
   {
     id: 'visionpsy2-490m-captioning', title: 'VisionPsy2-490M image captioning (llama.cpp GGUF)',

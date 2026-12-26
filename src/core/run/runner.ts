@@ -25,6 +25,7 @@ import '../engines/builtin.ts';
 import '../engines/ffmpeg.ts';
 import '../engines/bun-script.ts';
 import '../engines/agent.ts';
+import '../engines/transformers-adapter.ts';
 
 export interface RunStepOptions {
   project: Project;

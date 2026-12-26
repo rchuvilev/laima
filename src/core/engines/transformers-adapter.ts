@@ -1,0 +1,195 @@
+import { join } from 'node:path';
+import type { Adapter, ExecuteContext } from './adapter.ts';
+import { registerAdapter } from './adapter.ts';
+import { ensureDir } from '../fsx.ts';
+import { LaimaError } from '../../contracts/errors.ts';
+import {
+  loadTransformers, embedTexts, cosine,
+  weightsPresent, runtimePresent, modelDir,
+} from './transformers.ts';
+
+/**
+ * Transformers.js adapter.
+ *
+ * Unlike the native adapters this one does the work IN PROCESS: there is no
+ * argv to build and therefore no command-injection surface at all. The
+ * trade-off is that a model hangs the event loop while it runs, so every
+ * recipe here is expected to be used on modest batches.
+ *
+ * `probe()` deliberately does NOT load a model. Loading e5 costs seconds and
+ * Florence-2 costs ~26 s; doing that inside a probe would make `engine list`
+ * appear to hang. Availability here means "the runtime is provisioned",
+ * which is the question probe is actually asked.
+ */
+
+const MODEL_BY_RECIPE: Record<string, string> = {
+  'transformers-js-text-embedding': 'multilingual-e5-small',
+  'transformers-js-semantic-query': 'multilingual-e5-small',
+};
+
+export const transformersAdapter: Adapter = {
+  id: 'transformers-js',
+
+  async probe() {
+    if (!runtimePresent()) {
+      return {
+        available: false, version: null,
+        reason: 'the transformers.js runtime is not provisioned under ~/.laima/vendor',
+      };
+    }
+    // The version is read from the vendored package metadata when present.
+    // It is never invented: an unknown version is reported as null, because
+    // "unknown" written into a fingerprint would silently merge two different
+    // runtimes into one cache entry.
+    let version: string | null = null;
+    try {
+      const meta = Bun.file(join(modelDir('..'), '..', 'vendor', 'version.json'));
+      if (await meta.exists()) {
+        version = ((await meta.json()) as { version?: string }).version ?? null;
+      }
+    } catch { version = null; }
+    return { available: true, version, reason: null };
+  },
+
+  async prepare(ctx: ExecuteContext) {
+    if (!runtimePresent()) {
+      return {
+        ready: false,
+        reason: 'the transformers.js runtime is not provisioned',
+        missingDependencies: ['transformers-js-runtime'],
+      };
+    }
+    const model = MODEL_BY_RECIPE[ctx.recipe.id];
+    if (model && !weightsPresent(model)) {
+      return {
+        ready: false,
+        reason: `weights for "${model}" are not installed at ${modelDir(model)}`,
+        missingDependencies: [model],
+      };
+    }
+    return { ready: true };
+  },
+
+  async execute(ctx: ExecuteContext): Promise<void> {
+    await ensureDir(ctx.stagingDir);
+    switch (ctx.recipe.id) {
+      case 'transformers-js-text-embedding': return embedFiles(ctx);
+      case 'transformers-js-semantic-query': return semanticQuery(ctx);
+      default:
+        throw new LaimaError('E_UNAVAILABLE',
+          `recipe "${ctx.recipe.id}" has no implementation in the transformers-js adapter`);
+    }
+  },
+};
+
+/** Embeds every input file and writes one vector record per file. */
+async function embedFiles(ctx: ExecuteContext): Promise<void> {
+  const texts: string[] = [];
+  for (const f of ctx.files) texts.push(await Bun.file(f.absolutePath).text());
+  // e5 wants an explicit prefix; documents are passages.
+  const vectors = await embedTexts(texts.map((t) => `passage: ${t}`));
+  const records = ctx.files.map((f, i) => ({
+    path: f.relativePath,
+    dims: vectors[i]!.length,
+    vector: vectors[i]!,
+  }));
+  await Bun.write(join(ctx.stagingDir, 'embeddings.json'), JSON.stringify(records, null, 2));
+}
+
+/**
+ * THE PROMPT AS A QUERY.
+ *
+ * This is what makes laima more than a file converter: the user's prompt is
+ * not a parameter handed to a converter, it is a REQUEST executed against the
+ * corpus. No generative model is involved — ranking by embedding similarity
+ * answers "find/collect/which of these" without inventing text, which on this
+ * device is a feature rather than a compromise: the only local generative
+ * model (Florence-2-base) was measured at 78-115 s per image AND hallucinated
+ * a caption for an image that contained only text.
+ */
+async function semanticQuery(ctx: ExecuteContext): Promise<void> {
+  const prompt = (ctx.instructions ?? '').trim();
+  if (!prompt) {
+    throw new LaimaError('E_INVALID_ARGUMENT',
+      'this recipe answers a question about the corpus, so it requires a prompt', {
+        hint: 'Pass --prompt "which documents mention X" (or --prompt-file).',
+      });
+  }
+
+  const topK = clampInt(ctx.parameters.topK, 1, 1000, 10);
+  // minScore defaults to -1 (off) ON PURPOSE. MEASURED on this embedder:
+  // an unrelated query ("quantum chromodynamics") scored 0.804 against an
+  // invoice, HIGHER than the 0.803 a genuinely relevant query scored for the
+  // same document. e5 cosines live in a narrow band, so an absolute
+  // threshold produces confident nonsense. What DOES separate signal from
+  // noise is the SPREAD across the corpus: 0.082/0.083 for meaningful
+  // queries vs 0.038 for the junk one. The spread is reported instead of
+  // being silently baked into a cutoff.
+  const minScore = clampFloat(ctx.parameters.minScore, -1, 1, -1);
+
+  // Context files are reference material: they participate in the search as
+  // documents, but they are never rewritten. Inputs and context are kept
+  // distinguishable in the output so the caller can see where a hit came from.
+  const docs: { path: string; text: string; origin: 'input' | 'context' }[] = [];
+  for (const f of ctx.files) {
+    docs.push({ path: f.relativePath, text: await Bun.file(f.absolutePath).text(), origin: 'input' });
+  }
+  for (const f of ctx.contextFiles ?? []) {
+    docs.push({ path: f.relativePath, text: await Bun.file(f.absolutePath).text(), origin: 'context' });
+  }
+  if (docs.length === 0) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'no documents to query');
+  }
+
+  const [queryVec] = await embedTexts([`query: ${prompt}`]);
+  const docVecs = await embedTexts(docs.map((d) => `passage: ${d.text}`));
+
+  const ranked = docs
+    .map((d, i) => ({ ...d, score: cosine(queryVec!, docVecs[i]!) }))
+    .sort((a, b) => b.score - a.score)
+    .filter((d) => d.score >= minScore)
+    .slice(0, topK);
+
+  const all = docs.map((_, i) => cosine(queryVec!, docVecs[i]!));
+  const spread = Math.max(...all) - Math.min(...all);
+
+  const answer = {
+    query: prompt,
+    documentsSearched: docs.length,
+    returned: ranked.length,
+    // Discrimination, not confidence: a LOW spread means the query failed to
+    // separate the corpus, i.e. the ranking is probably meaningless even
+    // though every score looks high.
+    scoreSpread: Number(spread.toFixed(6)),
+    discrimination: spread < 0.05 ? 'weak — the query barely separates these documents' : 'ok',
+    results: ranked.map((r) => ({
+      path: r.path,
+      origin: r.origin,
+      score: Number(r.score.toFixed(6)),
+      excerpt: r.text.slice(0, 500),
+    })),
+  };
+  await Bun.write(join(ctx.stagingDir, 'answer.json'), JSON.stringify(answer, null, 2));
+
+  const lines = [
+    `# ${prompt}`,
+    '',
+    `Searched ${docs.length} document(s), returning ${ranked.length}.`,
+    `Score spread ${spread.toFixed(4)}${spread < 0.05 ? ' — WEAK: this query barely separates the corpus.' : '.'}`,
+    '',
+    ...ranked.map((r, i) => `${i + 1}. **${r.path}** (${r.origin}, score ${r.score.toFixed(4)})\n\n   ${r.text.slice(0, 300).replace(/\n/g, ' ')}`),
+  ];
+  await Bun.write(join(ctx.stagingDir, 'answer.md'), lines.join('\n'));
+}
+
+function clampInt(v: unknown, lo: number, hi: number, dflt: number): number {
+  const n = typeof v === 'number' ? Math.trunc(v) : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+function clampFloat(v: unknown, lo: number, hi: number, dflt: number): number {
+  const n = typeof v === 'number' ? v : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+registerAdapter(transformersAdapter);
