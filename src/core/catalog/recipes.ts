@@ -1,4 +1,5 @@
 import type { Recipe, SystemRequirements, Qualification, JsonSchema, Dependency } from '../../contracts/types.ts';
+import { runtimeVersion } from '../runtime-compat.ts';
 import { getTask } from './tasks.ts';
 import { LaimaError } from '../../contracts/errors.ts';
 
@@ -201,7 +202,7 @@ const BUILTIN: Recipe[] = [
     taskId: 'script',
     modalityId: 'mixed-to-mixed',
     engineId: 'bun-script',
-    engineVersion: Bun.version,
+    engineVersion: runtimeVersion(),
     inputs: getTask('script')!.inputs,
     outputs: getTask('script')!.outputs,
     modes: ['batch', 'aggregate', 'context'],

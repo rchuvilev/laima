@@ -128,7 +128,7 @@ are listed so the matrix stays a complete account of what exists.
 | Shared line framing | `contracts/jsonl.ts` — `LineSplitter` + `JsonlParser`, used by the CLI's stdin reader and the WebView alike | 14 tests in `tests/unit/jsonl.test.ts` (split multi-byte chars, byte-at-a-time, CRLF, over-long line cap) | **DONE** |
 | Script steps | `core/engines/bun-script.ts`, task `script`, recipe `bun-script-transform`; ADR 0004 | 9 tests + smoke §12–14 | **DONE** — laima's side of it; a user's script is never qualified |
 | Coding agents as models | `core/engines/agent.ts` — `claude-code` and `codex`, 6 recipes; ADR 0004 | version probe only | **PARTIAL** — written and detected, never run. Candidate by design: inference is billable and leaves the machine |
-| npx distribution | `bin/laima.mjs` launcher, `files`/`bin`/`engines`, `prepack`; ADR 0005 | 9 tests in `tests/contract/packaging.test.ts`; manual install from the tarball | **DONE** |
+| npx distribution | `bin/laima.cjs` launcher + `dist/cli.mjs` bundle, `files`/`bin`/`engines`, `prepack`; ADR 0005 superseded by ADR 0006 | 9 tests in `tests/contract/packaging.test.ts`, 7 in `tests/integration/npx-launch.test.ts`; verified from an installed tarball with bun off PATH | **DONE** |
 | `laima ui` | `cli/commands/ui.ts` — platform binary selection, hoist-aware `neu` lookup, consent-gated runtime install | 7 tests in `tests/unit/ui-launch.test.ts`; verified from the tarball | **DONE** |
 
 ## Orphan check

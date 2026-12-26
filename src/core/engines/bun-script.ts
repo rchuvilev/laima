@@ -1,4 +1,5 @@
 import { join, isAbsolute } from 'node:path';
+import { runtimeVersion, file, write as writeFile, which as whichBin } from '../runtime-compat.ts';
 import type { Adapter, ExecuteContext, PrepareResult } from './adapter.ts';
 import { registerAdapter } from './adapter.ts';
 import { ensureDir } from '../fsx.ts';
@@ -54,7 +55,7 @@ export const bunScriptAdapter: Adapter = {
     // absolute path, never by searching PATH at exec time.
     const path = bunPath();
     return path
-      ? { available: true, version: Bun.version, reason: null }
+      ? { available: true, version: runtimeVersion(), reason: null }
       : { available: false, version: null, reason: 'the Bun runtime could not be located' };
   },
 
@@ -70,7 +71,7 @@ export const bunScriptAdapter: Adapter = {
     // code and is allowed to propagate, so the user is told what is actually
     // wrong instead of being asked to approve something.
     const script = resolveScript(ctx);
-    if (!(await Bun.file(script).exists())) {
+    if (!(await file(script).exists())) {
       throw new LaimaError('E_NOT_FOUND', `script not found: ${script}`, {
         hint: 'The "script" parameter is a path relative to the project root.',
       });
@@ -196,7 +197,7 @@ function bunPath(): string | null {
   // an embedded/compiled build where execPath is the laima binary itself.
   const exec = process.execPath;
   if (exec && exec.endsWith('bun')) return exec;
-  return Bun.which('bun');
+  return whichBin('bun');
 }
 
 function lastLines(text: string, count: number): string {

@@ -21,7 +21,9 @@ describe('npm package', () => {
   test('the bin entry exists and is executable', async () => {
     const pkg = await manifest();
     const bin = (pkg.bin as Record<string, string | undefined>).laima;
-    expect(bin).toBe('bin/laima.mjs');
+    // .cjs, not .mjs: the launcher is CommonJS so it can `require` cheaply
+    // and set an env marker BEFORE importing the ESM bundle.
+    expect(bin).toBe('bin/laima.cjs');
     const info = await stat(join(ROOT, bin!));
     expect(info.isFile()).toBe(true);
     // Without the x bit, npm's symlink into .bin cannot be executed on POSIX.
@@ -29,22 +31,26 @@ describe('npm package', () => {
   });
 
   test('the launcher runs on plain Node, with no imports npm would not install', async () => {
-    const source = await readFile(join(ROOT, 'bin/laima.mjs'), 'utf8');
+    const source = await readFile(join(ROOT, 'bin/laima.cjs'), 'utf8');
     expect(source.startsWith('#!/usr/bin/env node')).toBe(true);
-    // It runs BEFORE we know anything about the environment, so every import
-    // must be a Node builtin. A bare specifier here would be a crash on a
-    // machine where the dependency was skipped.
-    for (const [, specifier] of source.matchAll(/from '([^']+)'/g)) {
-      expect(specifier, `bin/laima.mjs imports ${specifier}`).toStartWith('node:');
+    // It runs BEFORE we know anything about the environment, so every require
+    // must be a Node builtin. A bare specifier here would crash on a machine
+    // where the dependency was skipped.
+    for (const [, specifier] of source.matchAll(/require\('([^']+)'\)/g)) {
+      expect(specifier, `bin/laima.cjs requires ${specifier}`).toStartWith('node:');
     }
   });
 
   test('every source directory the CLI needs is in `files`', async () => {
     const pkg = await manifest();
     const files = pkg.files as string[];
-    for (const needed of ['src/cli', 'src/core', 'src/contracts', 'bin/laima.mjs']) {
+    // The package ships a BUNDLE now, not the TypeScript tree: plain node
+    // cannot execute .ts at all, so shipping src/ would be dead weight for
+    // every npx user. dist/ + bin/ is what actually runs.
+    for (const needed of ['bin/', 'dist/']) {
       expect(files, `files must include ${needed}`).toContain(needed);
     }
+    expect(files).not.toContain('src/cli');
   });
 
   test('the GUI assets the ui command checks for are in `files`', async () => {
@@ -66,9 +72,9 @@ describe('npm package', () => {
 
   test('the package has no required runtime dependencies', async () => {
     const pkg = await manifest();
-    // react/react-dom build the bundle at pack time; nothing is needed at run
-    // time but Bun itself. An accidental `dependencies` entry would make every
-    // CLI user install it.
+    // react/react-dom build the GUI bundle at pack time; nothing is needed at
+    // run time but node itself. An accidental `dependencies` entry would make
+    // every CLI user install it.
     expect(pkg.dependencies ?? {}).toEqual({});
     expect(Object.keys(pkg.optionalDependencies as object)).toEqual(['@neutralinojs/neu']);
   });
@@ -77,6 +83,9 @@ describe('npm package', () => {
     const pkg = await manifest();
     const scripts = pkg.scripts as Record<string, string>;
     expect(scripts.prepack).toContain('build:ui');
+    // The CLI bundle too: publishing without it leaves the launcher with
+    // nothing to run on a machine that has no bun.
+    expect(scripts.prepack).toContain('npm run build');
   });
 
   test('scripts reference no binary that is no longer built', async () => {
@@ -90,8 +99,14 @@ describe('npm package', () => {
     }
   });
 
-  test('engines declares the Bun requirement the launcher enforces', async () => {
+  test('engines declares node, because the bundle runs without bun', async () => {
     const pkg = await manifest();
-    expect((pkg.engines as Record<string, string>).bun).toBeDefined();
+    const engines = pkg.engines as Record<string, string>;
+    // MEASURED with bun removed from PATH: --version, modality/task/engine/
+    // recipe list, system info, doctor and a real `infer` that writes
+    // artifacts all succeed on plain node via dist/cli.mjs. Declaring bun as
+    // a hard engine requirement would refuse installs that demonstrably work.
+    expect(engines.node).toBeDefined();
+    expect(engines.bun).toBeUndefined();
   });
 });

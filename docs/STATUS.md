@@ -249,11 +249,14 @@ Listed so no reader over-reads the status table:
   observed on macOS/arm64 only. `neu update` fetches the binaries for the other
   platforms but nothing here has run them, and `laima ui` returns
   `E_INCOMPATIBLE` for a platform/arch Neutralino does not ship at all.
-- **Bun is a hard requirement of the published package.** `bin/laima.mjs` is
-  plain Node and exists only to give a machine without Bun a sentence that says
-  what to install, instead of `env: bun: No such file or directory`. laima runs
-  TypeScript directly and uses Bun's process and filesystem APIs; there is no
-  Node-native build.
+- **The published package runs on plain Node** (ADR 0006). `npm run build`
+  bundles the CLI to `dist/cli.mjs` (236 KB, no dependencies) and
+  `bin/laima.cjs` loads it. MEASURED with bun removed from PATH: `--version`,
+  `modality/task/engine/recipe list`, `system info`, `doctor` and a real
+  `infer` that writes artifacts all succeed. `src/core/runtime-compat.ts`
+  shims the Bun read-path APIs. Bun is still needed for development, for the
+  test suite, and for `process/spawn.ts` — so engines that shell out remain
+  Bun-only.
 - **The minified bundle was verified functionally, not visually.** The window
   spawns its CLI transport child only after React mounts and the boot effect
   runs, so the minified bundle demonstrably parses, mounts and reaches the CLI

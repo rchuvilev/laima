@@ -1,4 +1,5 @@
 import { join, basename, extname } from 'node:path';
+import { runtimeVersion, file as readFileAt, write as writeFile, which as whichBin } from '../runtime-compat.ts';
 import type { Adapter, ExecuteContext, PrepareResult } from './adapter.ts';
 import { registerAdapter } from './adapter.ts';
 import { ensureDir } from '../fsx.ts';
@@ -79,7 +80,7 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
     id: spec.id,
 
     async probe() {
-      const bin = Bun.which(spec.binary);
+      const bin = whichBin(spec.binary);
       if (!bin) {
         return { available: false, version: null, reason: `${spec.binary} not found on PATH` };
       }
@@ -92,7 +93,7 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
     },
 
     async prepare(): Promise<PrepareResult> {
-      const bin = Bun.which(spec.binary);
+      const bin = whichBin(spec.binary);
       if (!bin) {
         return {
           ready: false,
@@ -107,7 +108,7 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
     },
 
     async execute(ctx: ExecuteContext): Promise<void> {
-      const bin = Bun.which(spec.binary);
+      const bin = whichBin(spec.binary);
       if (!bin) {
         throw new LaimaError('E_UNAVAILABLE', `${spec.title} is not installed`, {
           hint: `Install it and ensure "${spec.binary}" is on PATH. laima never installs engines implicitly.`,
@@ -140,7 +141,7 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
 
         const documents: string[] = [];
         for (const file of group.files) {
-          documents.push(`<document path="${file.relativePath}">\n${await Bun.file(file.absolutePath).text()}\n</document>`);
+          documents.push(`<document path="${file.relativePath}">\n${await readFileAt(file.absolutePath).text()}\n</document>`);
         }
         const prompt = `${instructions}\n\n${documents.join('\n\n')}`;
 
@@ -175,8 +176,8 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
               hint: lastLines(result.stderr, 8) || 'The agent returned an empty response.',
             });
           }
-          await Bun.write(out, `${answer}\n`);
-        } else if (!(await Bun.file(out).exists())) {
+          await writeFile(out, `${answer}\n`);
+        } else if (!(await readFileAt(out).exists())) {
           throw new LaimaError('E_OUTPUT_MISSING', `${spec.title} exited 0 but wrote no output file`, {
             hint: lastLines(result.stderr, 8) || `Expected ${spec.title} to write ${group.name}.`,
           });

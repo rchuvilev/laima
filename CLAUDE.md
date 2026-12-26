@@ -27,9 +27,11 @@ npm run dev:ui                                   # build the bundle and launch t
 npm pack                                         # prepack builds the UI; inspect with --dry-run
 ```
 
-Distribution is `npx laima`; Bun is a hard prerequisite and `bin/laima.mjs` (plain
-Node, builtin imports only) re-execs it. There is no compiled-binary or standalone
-app-bundle build any more — a contract test fails if a script references one.
+Distribution is `npx laima-cli` (npm's `laima` is an unrelated date library).
+`bin/laima.cjs` (plain Node, builtin requires only) runs the prebuilt
+`dist/cli.mjs`, falling back to bun on the sources — so Node alone is enough for
+the CLI (ADR 0006). There is no compiled-binary or standalone app-bundle build
+any more — a contract test fails if a script references one.
 
 Runtime is Bun; only the installer is npm. Tests are `bun:test` with real temp dirs
 (`mkdtemp`) — adapters and the filesystem are not mocked.

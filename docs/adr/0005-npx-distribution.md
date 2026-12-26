@@ -1,6 +1,11 @@
 # ADR 0005 — Ship on npm as `npx laima`, with Bun as a hard requirement
 
-**Status:** accepted · **Date:** 2026-12-07
+**Status:** superseded by [ADR 0006](0006-node-bundle-supersedes-bun-requirement.md) · **Date:** 2026-12-07
+
+> **Superseded on the runtime requirement only.** A measured Node port (236 KB bundle,
+> verified running a real `infer` with bun off PATH) made Option 1 viable after all.
+> Everything here about the GUI runtime, the consent gate and the removed scripts
+> still stands.
 
 ## Context
 

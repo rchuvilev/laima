@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CommandDef, CommandContext } from '../router.ts';
 import { requireApproval } from '../router.ts';
 import { parseArgs, bool } from '../args.ts';
@@ -19,7 +20,10 @@ import { LaimaError } from '../../contracts/errors.ts';
  */
 
 /** Repository/package root: this file is src/cli/commands/ui.ts. */
-const APP_ROOT = resolve(import.meta.dir, '../../..');
+// `import.meta.dir` is Bun-only: under node the bundle crashed at IMPORT time
+// with ERR_INVALID_ARG_TYPE before any argument was parsed, so even
+// `--version` failed. import.meta.url works on both runtimes.
+const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 /** Neutralino's own naming, as produced by `neu update` into bin/. */
 const BINARIES: Record<string, string> = {
