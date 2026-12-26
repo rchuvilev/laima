@@ -13,6 +13,7 @@ import { fmtBytes } from '../../core/ranking/rank.ts';
 import { listRecipes, isVerified } from '../../core/catalog/recipes.ts';
 import { normaliseModality, resolveModalityTask } from '../../core/catalog/modality.ts';
 import { stat } from 'node:fs/promises';
+import { file } from '../../core/runtime-compat.ts';
 import type { Modality } from '../../contracts/types.ts';
 
 const PROJECT_FLAG = {
@@ -324,7 +325,7 @@ export const inferCommand: CommandDef = {
     let prompt = str(args, 'prompt');
     const promptFile = str(args, 'prompt-file');
     if (promptFile) {
-      const f = Bun.file(promptFile);
+      const f = file(promptFile);
       if (!(await f.exists())) {
         throw new LaimaError('E_NOT_FOUND', `prompt file does not exist: ${promptFile}`);
       }
@@ -345,7 +346,7 @@ export const inferCommand: CommandDef = {
 
     let parameters: Record<string, unknown> = {};
     if (str(args, 'parameters-file')) {
-      parameters = await Bun.file(str(args, 'parameters-file')!).json() as Record<string, unknown>;
+      parameters = await file(str(args, 'parameters-file')!).json() as Record<string, unknown>;
     } else if (str(args, 'parameters')) {
       try { parameters = JSON.parse(str(args, 'parameters')!) as Record<string, unknown>; }
       catch (e) { throw new LaimaError('E_INVALID_ARGUMENT', `--parameters is not valid JSON: ${(e as Error).message}`); }

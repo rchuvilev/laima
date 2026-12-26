@@ -1,12 +1,12 @@
 {
-  "name": "laima",
+  "name": "laima-cli",
   "version": "0.1.0",
   "private": false,
   "description": "Local-first, filesystem-native multimodal AI automation studio. CLI-first, with an optional desktop GUI.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "laima": "bin/laima.mjs"
+    "laima": "bin/laima.cjs"
   },
   "scripts": {
     "dev": "npm run dev:ui",
@@ -17,10 +17,11 @@
     "test:integration": "bun test tests/integration",
     "build:ui": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm",
     "build:ui:prod": "bun build src/ui/app/main.tsx --outfile ui/js/app.js --target browser --format esm --minify",
-    "prepack": "npm run build:ui:prod",
+    "prepack": "npm run build:ui:prod && npm run build",
     "smoke": "sh scripts/smoke.sh",
     "check:traceability": "sh scripts/check-traceability.sh",
-    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui"
+    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui && npm run build",
+    "build": "bun build src/cli/index.ts --target node --format esm --outfile dist/cli.mjs"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
@@ -31,7 +32,6 @@
     "typescript": "5.9.3"
   },
   "engines": {
-    "bun": ">=1.2.0",
     "node": ">=18"
   },
   "keywords": [
@@ -52,15 +52,14 @@
     "url": "https://github.com/rchuvilev/laima/issues"
   },
   "files": [
-    "bin/laima.mjs",
-    "src/cli",
-    "src/core",
-    "src/contracts",
+    "bin/",
+    "dist/",
     "ui/index.html",
     "ui/styles.css",
     "ui/js/app.js",
     "ui/js/neutralino.js",
     "neutralino.config.json",
+    "scripts/provision-transformers.sh",
     "docs/CLI.md",
     "docs/STATUS.md",
     "README.md",

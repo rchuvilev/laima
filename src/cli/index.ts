@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { Router, extractGlobals, type CommandContext } from './router.ts';
 import { Output } from './output.ts';
+import { runtimeVersion } from '../core/runtime-compat.ts';
 import { LaimaError, toLaimaError, exitCodeFor } from '../contracts/errors.ts';
 import { EXIT } from '../contracts/types.ts';
 
@@ -61,7 +62,7 @@ export async function main(argv: string[], opts: MainOptions = {}): Promise<numb
   const out = new Output(globals.format, opts.stdout, opts.stderr);
 
   if (globals.version) {
-    out.result('version', { version: VERSION, bun: Bun.version }, { text: () => `laima ${VERSION} (bun ${Bun.version})` });
+    out.result('version', { version: VERSION, runtime: runtimeVersion() }, { text: () => `laima ${VERSION} (${runtimeVersion()})` });
     return EXIT.SUCCESS;
   }
 
@@ -116,6 +117,24 @@ export async function main(argv: string[], opts: MainOptions = {}): Promise<numb
   }
 }
 
-if (import.meta.main) {
+/**
+ * 🔴 `import.meta.main` is FALSE when the bundle is loaded by a dynamic
+ * import from the npx launcher, so gating on it alone made `npx laima
+ * --version` print NOTHING and exit 0 — a silent success indistinguishable
+ * from a working CLI.
+ *
+ * Matching `process.argv[1]` against the file name was the obvious fix and
+ * it is WRONG: npm installs the bin as a symlink (`node_modules/.bin/laima`),
+ * so argv[1] is the link path and the pattern missed. The launcher therefore
+ * sets LAIMA_LAUNCHED and the entry condition trusts that, with argv[1] kept
+ * only for a direct `node dist/cli.mjs` invocation.
+ */
+function isEntryPoint(): boolean {
+  if (import.meta.main) return true;
+  if (process.env.LAIMA_LAUNCHED === '1') return true;
+  return /[\\/]dist[\\/]cli\.mjs$/.test(process.argv[1] ?? '');
+}
+
+if (isEntryPoint()) {
   process.exitCode = await main(process.argv.slice(2));
 }

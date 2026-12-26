@@ -1,5 +1,6 @@
 import type { Step, Recipe, Artifact } from '../../contracts/types.ts';
 import { canonicalJson, sha256File, sha256String } from '../fsx.ts';
+import { runtimeVersion } from '../runtime-compat.ts';
 import type { ScannedFile } from '../context/scanner.ts';
 
 /**
@@ -88,7 +89,7 @@ export async function computeFingerprint(input: FingerprintInput): Promise<Finge
     files: fileIdentities,
     contextFiles: contextIdentities,
     upstream,
-    runtimeVersion: input.runtimeVersion ?? Bun.version,
+    runtimeVersion: input.runtimeVersion ?? runtimeVersion(),
     fingerprintVersion: 1,
   };
 

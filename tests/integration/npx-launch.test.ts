@@ -31,6 +31,20 @@ describe('npx entrypoint', () => {
     expect(binPath).toMatch(/\.(c?js)$/);
   });
 
+  test('the launcher PRINTS something: silence with exit 0 is the bug', async () => {
+    // 🔴 Regression guard. The bundle gated its entry on `import.meta.main`,
+    // which is FALSE under a dynamic import from the launcher, so `npx laima
+    // --version` produced NO output and exited 0. An empty successful run is
+    // indistinguishable from a working CLI in CI, which is why output —
+    // not just the exit code — is asserted here.
+    const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')) as {
+      bin: Record<string, string>;
+    };
+    const binPath = join(ROOT, Object.values(pkg.bin)[0]!);
+    const r = await node([binPath, '--version']);
+    expect(r.out.trim().length).toBeGreaterThan(0);
+  });
+
   test('plain node runs the bin and prints the version', async () => {
     const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')) as {
       bin: Record<string, string>; version: string;
@@ -49,6 +63,24 @@ describe('npx entrypoint', () => {
     const r = await node([binPath, 'modality', 'list']);
     expect(r.code).toBe(0);
     expect(r.out).toContain('text-to-text');
+  });
+
+  test('works when invoked through a SYMLINK, as npm installs bins', async () => {
+    // 🔴 npm links the bin into node_modules/.bin, so process.argv[1] is the
+    // LINK path. An entry-point check matching the real file name passed
+    // every local test and then printed nothing from a real install.
+    const { symlink, mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')) as {
+      bin: Record<string, string>;
+    };
+    const target = join(ROOT, Object.values(pkg.bin)[0]!);
+    const dir = await mkdtemp(join(tmpdir(), 'laima-link-'));
+    const link = join(dir, 'laima');
+    await symlink(target, link);
+    const r = await node([link, '--version']);
+    expect(r.code).toBe(0);
+    expect(r.out.trim().length).toBeGreaterThan(0);
   });
 
   test('package files[] ships the launcher and the built CLI', async () => {

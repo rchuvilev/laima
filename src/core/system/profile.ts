@@ -1,4 +1,5 @@
 import { platform, arch, cpus, totalmem, freemem, release } from 'node:os';
+import { runtimeVersion, file, which as whichBin } from '../runtime-compat.ts';
 import { statfs } from 'node:fs/promises';
 import type { SystemProfile, Engine } from '../../contracts/types.ts';
 import { ENGINES } from '../catalog/engines.ts';
@@ -45,7 +46,7 @@ export async function buildSystemProfile(): Promise<SystemProfile> {
     availableMemoryBytes: available,
     gpus,
     diskFreeBytes: diskFree,
-    runtimes: { bun: Bun.version, kernel: release() },
+    runtimes: { bun: runtimeVersion(), kernel: release() },
     unknown,
   };
 }
@@ -62,7 +63,7 @@ function safeNumber(v: number): number | null {
 async function availableMemory(): Promise<number | null> {
   if (platform() === 'linux') {
     try {
-      const meminfo = await Bun.file('/proc/meminfo').text();
+      const meminfo = await file('/proc/meminfo').text();
       const match = /MemAvailable:\s+(\d+)\s+kB/.exec(meminfo);
       if (match) return Number(match[1]) * 1024;
     } catch { /* fall through */ }
@@ -158,7 +159,7 @@ export async function detectEngines(): Promise<EngineDetection[]> {
       });
       continue;
     }
-    const which = Bun.which(engine.binary);
+    const which = whichBin(engine.binary);
     if (!which) {
       results.push({
         engineId: engine.id, title: engine.title, kind: engine.kind,
