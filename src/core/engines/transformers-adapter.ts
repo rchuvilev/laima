@@ -26,6 +26,10 @@ import {
 const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-text-embedding': 'multilingual-e5-small',
   'transformers-js-semantic-query': 'multilingual-e5-small',
+  'transformers-js-asr': 'whisper-base',
+  'transformers-js-captioning': 'vit-gpt2-image-captioning',
+  'transformers-js-detection': 'detr-resnet-50',
+  'transformers-js-tts': 'mms-tts-eng',
 };
 
 export const transformersAdapter: Adapter = {
@@ -76,12 +80,64 @@ export const transformersAdapter: Adapter = {
     switch (ctx.recipe.id) {
       case 'transformers-js-text-embedding': return embedFiles(ctx);
       case 'transformers-js-semantic-query': return semanticQuery(ctx);
+      case 'transformers-js-asr': return runAsr(ctx);
+      case 'transformers-js-captioning': return runCaptioning(ctx);
+      case 'transformers-js-detection': return runDetection(ctx);
+      case 'transformers-js-tts': return runTts(ctx);
       default:
         throw new LaimaError('E_UNAVAILABLE',
           `recipe "${ctx.recipe.id}" has no implementation in the transformers-js adapter`);
     }
   },
 };
+
+/** One output document per input file, named after it. */
+function outName(rel: string, ext: string): string {
+  const base = rel.replace(/\.[^./\\]+$/, '').replace(/[\\/]/g, '_');
+  return `${base}${ext}`;
+}
+
+async function runAsr(ctx: ExecuteContext): Promise<void> {
+  const { transcribe } = await import('./transformers-tasks.ts');
+  for (const f of ctx.files) {
+    const r = await transcribe(f.absolutePath);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.transcript.json')),
+      JSON.stringify({ source: f.relativePath, ...r }, null, 2));
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.txt')), `${r.text}\n`);
+  }
+}
+
+async function runCaptioning(ctx: ExecuteContext): Promise<void> {
+  const { captionImage } = await import('./transformers-tasks.ts');
+  const rows: { source: string; caption: string }[] = [];
+  for (const f of ctx.files) {
+    const caption = await captionImage(f.absolutePath);
+    rows.push({ source: f.relativePath, caption });
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.caption.txt')), `${caption}\n`);
+  }
+  await writeOut(join(ctx.stagingDir, 'captions.json'), JSON.stringify(rows, null, 2));
+}
+
+async function runDetection(ctx: ExecuteContext): Promise<void> {
+  const { detectObjects } = await import('./transformers-tasks.ts');
+  const threshold = clampFloat(ctx.parameters.threshold, 0, 1, 0.5);
+  for (const f of ctx.files) {
+    const objects = await detectObjects(f.absolutePath, threshold);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.objects.json')),
+      JSON.stringify({ source: f.relativePath, threshold, count: objects.length, objects }, null, 2));
+  }
+}
+
+async function runTts(ctx: ExecuteContext): Promise<void> {
+  const { synthesise, encodeWav } = await import('./transformers-tasks.ts');
+  for (const f of ctx.files) {
+    const text = (await readFileAt(f.absolutePath).text()).trim();
+    if (!text) continue;
+    const speech = await synthesise(text);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.wav')),
+      encodeWav(speech.samples, speech.sampleRate).buffer as ArrayBuffer);
+  }
+}
 
 /** Embeds every input file and writes one vector record per file. */
 async function embedFiles(ctx: ExecuteContext): Promise<void> {

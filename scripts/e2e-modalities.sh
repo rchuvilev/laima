@@ -105,6 +105,10 @@ probe builtin-data-analysis-csv   data-analysis     "$WORK/csv"   batch     ""
 probe transformers-js-text-embedding text-embedding "$WORK/text"  batch     ""
 probe transformers-js-semantic-query question-answering "$WORK/text" context \
       "--prompt which_documents_mention_euro_amounts --context $WORK/ctx"
+probe transformers-js-asr         speech-recognition "$WORK/audio" batch    ""
+probe transformers-js-captioning  image-captioning  "$WORK/img"   batch     ""
+probe transformers-js-detection   object-detection  "$WORK/img"   batch     ""
+probe transformers-js-tts         text-to-speech    "$WORK/text"  batch     ""
 
 # --- native engines: expected to refuse, each for a named reason ----------
 probe ffmpeg-audio-extract        audio-extract     "$WORK/video" batch     ""

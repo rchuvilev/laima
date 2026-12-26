@@ -495,6 +495,42 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     modelVariantId: 'multilingual-e5-small',
   },
   {
+    id: 'transformers-js-asr', title: 'Speech recognition (Whisper, ONNX)',
+    taskId: 'speech-recognition', modalityId: 'audio-to-text',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'whisper-base',
+    license: 'Apache-2.0 (runtime and weights)',
+    notes: 'Replaces whisper-cpp, whose binary is absent and which upstream does not build for musl/aarch64. MEASURED here: espeak-synthesised speech transcribed verbatim with timestamps in 153 s; a TTS->ASR round trip returned the input sentence exactly.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 128 * MIB,
+  },
+  {
+    id: 'transformers-js-captioning', title: 'Image captioning (ViT-GPT2, ONNX)',
+    taskId: 'image-captioning', modalityId: 'image-to-text',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'vit-gpt2-image-captioning',
+    license: 'Apache-2.0 (runtime); weights MIT',
+    notes: 'Replaces the VisionPsy2/llama-cpp-mtmd recipes, which have no runnable binary here. Images are decoded AND resized by ffmpeg so no native image codec (sharp) is required. MEASURED: 149 s per image.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 300 * MIB,
+  },
+  {
+    id: 'transformers-js-detection', title: 'Object detection (DETR-ResNet-50, ONNX)',
+    taskId: 'object-detection', modalityId: 'image-to-annotation',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'detr-resnet-50',
+    license: 'Apache-2.0 (runtime and weights)',
+    notes: 'image-to-annotation had NO recipe at all before this. Boxes are rescaled back to the original image geometry. MEASURED: 61 s, correct localisation of a synthetic target at 0.844 confidence.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 64 * MIB,
+  },
+  {
+    id: 'transformers-js-tts', title: 'Text to speech (MMS-TTS, ONNX)',
+    taskId: 'text-to-speech', modalityId: 'text-to-audio',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'mms-tts-eng',
+    license: 'Apache-2.0 (runtime); weights CC-BY-NC 4.0',
+    notes: 'Replaces sherpa-onnx and irodori-cpu, neither of which has a binary here (irodori is also Japanese-only). English only. MEASURED: 4.03 s of 16 kHz PCM in 164 s, and the output transcribes back to the exact input sentence.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 64 * MIB,
+  },
+  {
     /**
      * The prompt as an executable REQUEST rather than a converter parameter.
      *

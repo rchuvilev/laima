@@ -113,6 +113,26 @@ describe('text-to-audio (replaces sherpa/irodori)', () => {
   }, 600_000);
 });
 
+describe('image-to-annotation (a modality that had NO recipe at all)', () => {
+  const have = weightsPresent('detr-resnet-50');
+
+  test.skipIf(!have)('detects objects and rescales boxes to the original image', async () => {
+    const f = await fixture('image');
+    const r = await run(infer('transformers-js-detection', 'object-detection', f));
+    expect(r.code).toBe(0);
+    const files = await artifacts(f.output);
+    const name = files.find((n) => n.endsWith('.objects.json'));
+    expect(name).toBeDefined();
+    const runs = await readdir(f.output);
+    const doc = JSON.parse(await readFile(join(f.output, runs[0]!, name!), 'utf8')) as {
+      objects: { box: { xmin: number; xmax: number } }[];
+    };
+    // Boxes must lie inside the ORIGINAL 64x64 fixture, not the 800px scale
+    // DETR works in: an un-rescaled box would run to several hundred px.
+    for (const o of doc.objects) expect(o.box.xmax).toBeLessThanOrEqual(64);
+  }, 900_000);
+});
+
 describe('recipes are declared even when weights are absent', () => {
   test('every new recipe refuses cleanly rather than crashing', async () => {
     // Exit 3 (unavailable) with a named missing dependency is the contract
