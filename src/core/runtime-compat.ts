@@ -11,7 +11,12 @@
  * bun-only, and the commands needing it say so rather than half-working.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
+// 🔴 Import statSync here rather than calling `require('node:fs')` inline.
+// A `require` inside this ESM module made the bundler treat it as CJS and
+// emit src/contracts/errors.ts a SECOND time, producing two LaimaError
+// classes. `instanceof` then failed across that boundary and every typed
+// error was relabelled E_IO with its hint dropped — only in the bundle.
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join, delimiter } from 'node:path';
 
@@ -55,7 +60,7 @@ export function file(path: string): FileLike {
       return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
     },
     get size() {
-      try { return existsSync(path) ? require('node:fs').statSync(path).size : 0; }
+      try { return existsSync(path) ? statSync(path).size : 0; }
       catch { return 0; }
     },
   };

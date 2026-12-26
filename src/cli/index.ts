@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 import { Router, extractGlobals, type CommandContext } from './router.ts';
 import { Output } from './output.ts';
+// Populate the adapter registry before any command reads it.
+import '../core/engines/registry.ts';
 import { runtimeVersion } from '../core/runtime-compat.ts';
 import { LaimaError, toLaimaError, exitCodeFor } from '../contracts/errors.ts';
 import { EXIT } from '../contracts/types.ts';

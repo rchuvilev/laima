@@ -20,12 +20,9 @@ import { writeRun, appendEvent, latestSuccessfulRun, outputDirFor } from './stor
 import { buildSystemProfile, detectEngines } from '../system/profile.ts';
 import { rankRecipes } from '../ranking/rank.ts';
 
-// Adapter modules self-register on import.
-import '../engines/builtin.ts';
-import '../engines/ffmpeg.ts';
-import '../engines/bun-script.ts';
-import '../engines/agent.ts';
-import '../engines/transformers-adapter.ts';
+// Adapter modules self-register; registry.ts is the single place that pulls
+// them in, so the runner and `engine list` always see the same registry.
+import '../engines/registry.ts';
 
 export interface RunStepOptions {
   project: Project;

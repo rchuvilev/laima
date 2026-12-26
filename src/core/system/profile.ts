@@ -5,12 +5,12 @@ import type { SystemProfile, Engine } from '../../contracts/types.ts';
 import { ENGINES } from '../catalog/engines.ts';
 import { runProcess } from '../process/spawn.ts';
 import { getAdapter } from '../engines/adapter.ts';
-// Adapter modules self-register on import. Detection must see the SAME
-// registry the runner uses, or `engine list` and an actual run disagree
-// about what exists.
-import '../engines/builtin.ts';
-import '../engines/ffmpeg.ts';
-import '../engines/transformers-adapter.ts';
+// NOTE: the adapter MODULES are deliberately not imported here. Importing
+// them created the cycle profile -> ffmpeg -> spawn -> profile, which the
+// bundler resolved by emitting contracts/errors.ts twice; `instanceof` then
+// failed across the duplicate and every typed error became E_IO in the
+// bundle only. Registration belongs to the entry point (see
+// src/core/engines/registry.ts), detection only READS the registry.
 
 /**
  * Hardware discovery (M04).
