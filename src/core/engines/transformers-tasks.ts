@@ -1,0 +1,181 @@
+import { join } from 'node:path';
+import { loadTransformers, serveModelFiles, modelDir, type TransformersLib } from './transformers.ts';
+import { runProcess } from '../process/spawn.ts';
+import { LaimaError } from '../../contracts/errors.ts';
+
+/**
+ * Model-backed tasks implemented on transformers.js.
+ *
+ * Each of these replaces a native engine the catalog declares but cannot run
+ * here: whisper-cpp, llama-cpp-mtmd, sherpa/irodori, realesrgan. Upstream
+ * ships no musl/aarch64 binaries for any of them, so the choice is between a
+ * C++ toolchain per engine and reusing the ONNX runtime that already works.
+ *
+ * Pipelines are cached per process: construction dominates the cost (e5 was
+ * measured at 12 s cold vs 0.5 s warm) and the pipelines are stateless.
+ */
+
+const cache = new Map<string, unknown>();
+
+/** Files a transformers.js model asks for, resolved to real paths on disk. */
+function fileMap(model: string, names: string[]): Record<string, string> {
+  const dir = modelDir(model);
+  const out: Record<string, string> = {};
+  for (const n of names) out[n] = join(dir, n);
+  return out;
+}
+
+const COMMON_JSON = [
+  'config.json', 'tokenizer.json', 'tokenizer_config.json',
+  'special_tokens_map.json', 'generation_config.json', 'preprocessor_config.json',
+  'added_tokens.json', 'normalizer.json', 'vocab.json', 'merges.txt',
+];
+
+async function pipelineFor(
+  task: string, model: string, onnx: string[], opts: Record<string, unknown> = {},
+): Promise<unknown> {
+  const key = `${task}:${model}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const lib = await loadTransformers();
+  serveModelFiles(lib, `${model}/`, fileMap(model, [...COMMON_JSON, ...onnx]));
+  const pipe = await lib.pipeline(task, model, { dtype: 'q8', ...opts });
+  cache.set(key, pipe);
+  return pipe;
+}
+
+/**
+ * Decodes any audio/video file to mono 16 kHz float samples via ffmpeg.
+ *
+ * The model cannot read a container; feeding it raw file bytes fails with a
+ * message about tensors rather than about audio. ffmpeg's absence is reported
+ * as a missing dependency, not as a decode error.
+ */
+export async function decodeAudio(path: string): Promise<Float32Array> {
+  // 🔴 NOT via runProcess. That returns stdout as a STRING, and raw f32
+  // samples are not valid UTF-8: decoding mangles them irreversibly.
+  // MEASURED through the string path — samples ranged ±1e38 with 16 NaN
+  // where valid audio is bounded by [-1, 1], and whisper transcribed the
+  // result as "!!!!!!!!..." for both a sine tone AND real speech. Reading
+  // ffmpeg's stdout as BYTES is the whole fix.
+  const argv = ['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', '16000', '-'];
+  const bytes = await readProcessBytes(argv, path);
+  // A trailing partial frame would mis-align every following sample, so the
+  // buffer is truncated to a whole number of 4-byte floats.
+  const usable = bytes.byteLength - (bytes.byteLength % 4);
+  const copy = new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + usable));
+  return new Float32Array(copy.buffer);
+}
+
+/** Runs a command and returns raw stdout bytes, on both Bun and Node. */
+async function readProcessBytes(argv: string[], path: string): Promise<Uint8Array> {
+  const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+  if (isBun) {
+    const proc = (globalThis as unknown as {
+      Bun: { spawn(a: string[], o: Record<string, unknown>): {
+        stdout: ReadableStream; stderr: ReadableStream; exited: Promise<number> };
+      };
+    }).Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe' });
+    const out = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
+    const code = await proc.exited;
+    if (code !== 0 || out.length === 0) {
+      const err = await new Response(proc.stderr).text();
+      throw new LaimaError('E_EXECUTION_FAILED', `ffmpeg could not decode ${path}: ${err.slice(0, 200)}`);
+    }
+    return out;
+  }
+
+  const { spawn } = await import('node:child_process');
+  return await new Promise<Uint8Array>((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = []; let err = '';
+    child.stdout.on('data', (c: Buffer) => chunks.push(c));
+    child.stderr.on('data', (c: Buffer) => { err += c.toString(); });
+    child.on('error', (e: Error) => reject(new LaimaError('E_UNAVAILABLE',
+      `ffmpeg is required to decode audio: ${e.message}`,
+      { hint: 'Install ffmpeg and ensure it is on PATH.' })));
+    child.on('close', (code: number | null) => {
+      const buf = Buffer.concat(chunks);
+      if (code !== 0 || buf.length === 0) {
+        reject(new LaimaError('E_EXECUTION_FAILED',
+          `ffmpeg could not decode ${path}: ${err.slice(0, 200)}`));
+        return;
+      }
+      resolve(new Uint8Array(buf));
+    });
+  });
+}
+
+export interface AsrSegment { start: number; end: number; text: string }
+
+export async function transcribe(path: string): Promise<{ text: string; segments: AsrSegment[] }> {
+  const pipe = await pipelineFor('automatic-speech-recognition', 'whisper-base', [
+    'onnx/encoder_model_quantized.onnx',
+    'onnx/decoder_model_merged_quantized.onnx',
+  ]) as (a: Float32Array, o: Record<string, unknown>) => Promise<{
+    text: string; chunks?: { timestamp: [number, number | null]; text: string }[];
+  }>;
+
+  const audio = await decodeAudio(path);
+  const out = await pipe(audio, { return_timestamps: true, chunk_length_s: 30 });
+  const segments = (out.chunks ?? []).map((c) => ({
+    start: c.timestamp[0] ?? 0,
+    end: c.timestamp[1] ?? c.timestamp[0] ?? 0,
+    text: c.text.trim(),
+  }));
+  return { text: out.text.trim(), segments };
+}
+
+export async function captionImage(path: string): Promise<string> {
+  const pipe = await pipelineFor('image-to-text', 'vit-gpt2-image-captioning', [
+    'onnx/encoder_model_quantized.onnx',
+    'onnx/decoder_model_merged_quantized.onnx',
+  ]) as (p: string, o?: Record<string, unknown>) => Promise<{ generated_text: string }[]>;
+  const out = await pipe(path, { max_new_tokens: 64 });
+  return (out[0]?.generated_text ?? '').trim();
+}
+
+export interface Speech { samples: Float32Array; sampleRate: number }
+
+export async function synthesise(text: string): Promise<Speech> {
+  const pipe = await pipelineFor('text-to-speech', 'mms-tts-eng', [
+    'onnx/model_quantized.onnx',
+  ]) as (t: string) => Promise<{ audio: Float32Array; sampling_rate: number }>;
+  const out = await pipe(text);
+  return { samples: out.audio, sampleRate: out.sampling_rate };
+}
+
+/**
+ * Minimal 16-bit PCM WAV writer.
+ *
+ * Written here rather than shelled out to ffmpeg: the samples are already in
+ * memory, and a round trip through a temp file for a format with a 44-byte
+ * header would add a dependency for no benefit.
+ */
+export function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array {
+  const n = samples.length;
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0);
+  buf.writeUInt32LE(36 + n * 2, 4);
+  buf.write('WAVE', 8);
+  buf.write('fmt ', 12);
+  buf.writeUInt32LE(16, 16);        // PCM chunk size
+  buf.writeUInt16LE(1, 20);         // format = PCM
+  buf.writeUInt16LE(1, 22);         // channels
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28); // byte rate
+  buf.writeUInt16LE(2, 32);         // block align
+  buf.writeUInt16LE(16, 34);        // bits per sample
+  buf.write('data', 36);
+  buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    // Clamp before scaling: a sample slightly outside [-1,1] would wrap to
+    // the opposite sign and produce an audible click.
+    const s = Math.max(-1, Math.min(1, samples[i]!));
+    buf.writeInt16LE(Math.round(s * 32767), 44 + i * 2);
+  }
+  return new Uint8Array(buf);
+}
+
+export function resetTaskCache(): void { cache.clear(); }
