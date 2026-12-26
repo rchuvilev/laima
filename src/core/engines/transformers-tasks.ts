@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { loadTransformers, serveModelFiles, modelDir, type TransformersLib } from './transformers.ts';
 import { runProcess } from '../process/spawn.ts';
+import { file as readFileAt } from '../runtime-compat.ts';
 import { LaimaError } from '../../contracts/errors.ts';
 
 /**
@@ -131,9 +132,76 @@ export async function captionImage(path: string): Promise<string> {
   const pipe = await pipelineFor('image-to-text', 'vit-gpt2-image-captioning', [
     'onnx/encoder_model_quantized.onnx',
     'onnx/decoder_model_merged_quantized.onnx',
-  ]) as (p: string, o?: Record<string, unknown>) => Promise<{ generated_text: string }[]>;
-  const out = await pipe(path, { max_new_tokens: 64 });
+  ], { processorOverrides: { do_resize: false } }) as (p: unknown, o?: Record<string, unknown>) => Promise<{ generated_text: string }[]>;
+  // 🔴 A local PATH cannot be passed: the web build loads images through
+  // fetch(), and a bare filesystem path is not a URL
+  // ("TypeError: fetch() URL is invalid"). A data: URL carries the bytes
+  // inline and needs no interceptor, so image loading stays independent of
+  // the model-file interception.
+  // ViT wants 224x224; ffmpeg produces exactly that, so the processor's own
+  // resize (which would call sharp) is disabled.
+  const image = await loadImage(path, { width: 224, height: 224 });
+  const out = await pipe(image, { max_new_tokens: 64 });
   return (out[0]?.generated_text ?? '').trim();
+}
+
+/**
+ * Reads an image from disk into the RawImage the pipelines expect.
+ *
+ * 🔴 Neither a filesystem path nor a data: URL works here. A path is not a
+ * URL ("TypeError: fetch() URL is invalid"), and `RawImage.fromURL` decodes
+ * through **sharp**, which this build does not carry
+ * ("sharp_default is not a function").
+ *
+ * sharp DOES install on aarch64/musl (verified), but adding a native
+ * dependency to a package whose whole claim is "no required runtime
+ * dependencies" is a bad trade for decoding a PNG. ffmpeg is already a
+ * declared engine and already present, so the pixels are decoded with it and
+ * handed over as a raw RGB buffer — no image codec in laima, and no new
+ * dependency.
+ */
+async function loadImage(path: string, size?: { width: number; height: number }): Promise<unknown> {
+  const lib = await loadTransformers();
+  const RawImage = (lib as unknown as {
+    RawImage: new (data: Uint8ClampedArray, w: number, h: number, c: number) => unknown;
+  }).RawImage;
+
+  let width: number;
+  let height: number;
+  const argv = ['ffmpeg', '-v', 'error', '-i', path];
+
+  if (size) {
+    // 🔴 The RESIZE is done here too, not only the decode. transformers.js
+    // calls sharp a second time inside the image processor
+    // (transformers.web.js:15481), so handing it an already-correct size and
+    // disabling do_resize is what keeps sharp out of the path entirely.
+    width = size.width;
+    height = size.height;
+    argv.push('-vf', `scale=${width}:${height}`);
+  } else {
+    const probe = await runProcess({
+      argv: ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', path],
+      timeoutMs: 60_000,
+    });
+    const m = /(\d+)x(\d+)/.exec(probe.stdout.trim());
+    if (!m) {
+      throw new LaimaError('E_EXECUTION_FAILED', `cannot read image dimensions of ${path}`, {
+        hint: 'The file may not be an image ffmpeg can decode.',
+      });
+    }
+    width = Number(m[1]);
+    height = Number(m[2]);
+  }
+
+  argv.push('-f', 'rawvideo', '-pix_fmt', 'rgb24', '-');
+  const rgb = await readProcessBytes(argv, path);
+  const expected = width * height * 3;
+  if (rgb.byteLength < expected) {
+    throw new LaimaError('E_EXECUTION_FAILED',
+      `decoded ${rgb.byteLength} bytes for ${width}x${height} image, expected ${expected}`);
+  }
+  return new RawImage(new Uint8ClampedArray(rgb.buffer.slice(rgb.byteOffset, rgb.byteOffset + expected)), width, height, 3);
 }
 
 export interface Speech { samples: Float32Array; sampleRate: number }
