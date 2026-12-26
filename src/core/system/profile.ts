@@ -4,6 +4,13 @@ import { statfs } from 'node:fs/promises';
 import type { SystemProfile, Engine } from '../../contracts/types.ts';
 import { ENGINES } from '../catalog/engines.ts';
 import { runProcess } from '../process/spawn.ts';
+import { getAdapter } from '../engines/adapter.ts';
+// Adapter modules self-register on import. Detection must see the SAME
+// registry the runner uses, or `engine list` and an actual run disagree
+// about what exists.
+import '../engines/builtin.ts';
+import '../engines/ffmpeg.ts';
+import '../engines/transformers-adapter.ts';
 
 /**
  * Hardware discovery (M04).
@@ -152,6 +159,24 @@ export async function detectEngines(): Promise<EngineDetection[]> {
       continue;
     }
     if (!engine.binary) {
+      // 🔴 An engine without a binary is not automatically undetectable: a
+      // js-worker runs IN PROCESS and its adapter knows whether it can work.
+      // Reporting "no detection probe defined" for a registered, working
+      // adapter made `engine list` contradict the adapter's own probe — and
+      // `engine list` is exactly what a user reads to decide what runs.
+      const adapter = getAdapter(engine.id);
+      if (adapter) {
+        const probe = await adapter.probe().catch((err: unknown) => ({
+          available: false, version: null,
+          reason: `probe failed: ${(err as Error).message}`,
+        }));
+        results.push({
+          engineId: engine.id, title: engine.title, kind: engine.kind,
+          available: probe.available, version: probe.version, path: null,
+          reason: probe.reason,
+        });
+        continue;
+      }
       results.push({
         engineId: engine.id, title: engine.title, kind: engine.kind,
         available: false, version: null, path: null,
