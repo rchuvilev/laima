@@ -5,6 +5,7 @@ import { LaimaError } from '../../contracts/errors.ts';
 import { listTasks, getTask, taskFamilies } from '../../core/catalog/tasks.ts';
 import { listRecipes, requireRecipe, isVerified } from '../../core/catalog/recipes.ts';
 import { ENGINES } from '../../core/catalog/engines.ts';
+import { runnableModalities } from '../../core/catalog/modality.ts';
 import { buildSystemProfile, detectEngines } from '../../core/system/profile.ts';
 import { rankRecipes, fmtBytes } from '../../core/ranking/rank.ts';
 import type { Modality, RankingProfile, Mode } from '../../contracts/types.ts';
@@ -153,10 +154,37 @@ export const engineDetect = { ...engineList, name: 'engine detect', summary: 'Pr
 export const modalityList: CommandDef = {
   name: 'modality list',
   summary: 'List the modality transformations declared by the catalog',
-  flags: {},
+  flags: {
+    runnable: { type: 'boolean', describe: 'Only transformations with a verified recipe here', default: false },
+  },
   async run(ctx) {
-    const ids = [...new Set(listTasks().flatMap((t) => t.modalityIds))].sort();
-    ctx.out.result('modality list', { modalities: ids }, { text: () => ids.join('\n') });
+    const args = parseArgs(ctx.argv, this.flags!);
+    const onlyRunnable = bool(args, 'runnable');
+    const ids = onlyRunnable
+      ? runnableModalities()
+      : [...new Set(listTasks().flatMap((t) => t.modalityIds))].sort();
+
+    // Listing a transformation is NOT a claim that it runs: the engine may be
+    // absent. The status column says which, so the two are never conflated.
+    const rows = ids.map((id) => {
+      const tasks = listTasks().filter((t) => t.modalityIds.includes(id));
+      const recipes = tasks.flatMap((t) => listRecipes({ taskId: t.id }));
+      const engines = [...new Set(recipes.map((r) => r.engineId))].sort();
+      return {
+        modality: id,
+        status: recipes.some(isVerified) ? 'verified' : recipes.length > 0 ? 'candidate' : 'none',
+        tasks: tasks.map((t) => t.id).join(','),
+        engines: engines.join(',') || '-',
+      };
+    });
+
+    ctx.out.result('modality list', { modalities: rows }, {
+      text: () => [
+        table(rows, ['modality', 'status', 'engines', 'tasks']),
+        '',
+        'verified = proven to run here. candidate = declared, engine unproven or absent. none = no recipe exists.',
+      ].join('\n'),
+    });
   },
 };
 

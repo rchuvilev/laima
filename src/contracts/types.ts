@@ -67,6 +67,12 @@ export interface StepInput {
   instructions?: string;
   /** role -> list of relative paths or glob patterns assigned to that role */
   roles?: Record<string, string[]>;
+  /**
+   * Extra directories that INFORM the transformation without being transformed.
+   * They are read as reference material and are hashed into the fingerprint,
+   * but they never appear in the input file set (C07).
+   */
+  context?: string[];
 }
 
 export interface StepInference {

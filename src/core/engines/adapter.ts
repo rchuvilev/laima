@@ -17,6 +17,11 @@ export interface ExecuteContext {
   files: ScannedFile[];
   /** Upstream artifacts when the step reads from another step. */
   upstream: Artifact[];
+  /**
+   * Reference files from `--context`. They inform the transformation and must
+   * never be written to or treated as items to transform.
+   */
+  contextFiles?: ScannedFile[];
   instructions?: string;
   /** Absolute staging directory. The adapter writes ONLY here. */
   stagingDir: string;

@@ -21,6 +21,12 @@ export interface FingerprintInput {
   engineVersion: string;
   parameters: Record<string, unknown>;
   files: ScannedFile[];
+  /**
+   * Reference files from `step.input.context`. They are hashed by CONTENT for
+   * the same reason inputs are: editing a glossary must invalidate the run,
+   * otherwise a cached result silently ignores the new context (C07).
+   */
+  contextFiles?: ScannedFile[];
   upstreamArtifacts?: Artifact[];
   runtimeVersion?: string;
 }
@@ -41,6 +47,16 @@ export async function computeFingerprint(input: FingerprintInput): Promise<Finge
   }
   fileIdentities.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
+  const contextIdentities: { path: string; bytes: number; sha256: string }[] = [];
+  for (const file of input.contextFiles ?? []) {
+    contextIdentities.push({
+      path: file.relativePath,
+      bytes: file.bytes,
+      sha256: await sha256File(file.absolutePath),
+    });
+  }
+  contextIdentities.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
   const upstream = (input.upstreamArtifacts ?? [])
     .map((a) => ({ id: a.id, sha256: a.sha256, portId: a.portId }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -57,6 +73,7 @@ export async function computeFingerprint(input: FingerprintInput): Promise<Finge
       exclude: [...input.step.input.exclude].sort(),
       instructions: input.step.input.instructions ?? null,
       roles: input.step.input.roles ?? null,
+      context: input.step.input.context ?? null,
     },
     taskId: input.step.inference.taskId,
     recipeId: input.recipe.id,
@@ -69,6 +86,7 @@ export async function computeFingerprint(input: FingerprintInput): Promise<Finge
     parameters: input.parameters,
     outputFormats: [...input.step.output.formats].sort(),
     files: fileIdentities,
+    contextFiles: contextIdentities,
     upstream,
     runtimeVersion: input.runtimeVersion ?? Bun.version,
     fingerprintVersion: 1,

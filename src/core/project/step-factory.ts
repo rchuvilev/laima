@@ -16,6 +16,7 @@ export interface NewStepOptions {
   recipeId?: string;
   recipeVersion?: string;
   instructions?: string;
+  context?: string[];
   include?: string[];
   exclude?: string[];
   recursive?: boolean;
@@ -53,6 +54,7 @@ export function makeStep(opts: NewStepOptions): Step {
       include: opts.include ?? [],
       exclude: opts.exclude ?? [],
       ...(opts.instructions ? { instructions: opts.instructions } : {}),
+      ...(opts.context && opts.context.length > 0 ? { context: opts.context } : {}),
     },
     inference: {
       taskId: opts.taskId,

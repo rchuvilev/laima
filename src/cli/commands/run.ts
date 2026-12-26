@@ -11,6 +11,8 @@ import { scanContext } from '../../core/context/scanner.ts';
 import { buildSystemProfile, detectEngines } from '../../core/system/profile.ts';
 import { fmtBytes } from '../../core/ranking/rank.ts';
 import { listRecipes, isVerified } from '../../core/catalog/recipes.ts';
+import { normaliseModality, resolveModalityTask } from '../../core/catalog/modality.ts';
+import { stat } from 'node:fs/promises';
 import type { Modality } from '../../contracts/types.ts';
 
 const PROJECT_FLAG = {
@@ -257,7 +259,13 @@ export const inferCommand: CommandDef = {
   flags: {
     input: { type: 'string', describe: 'Input directory', required: true, alias: 'i', placeholder: 'dir' },
     output: { type: 'string', describe: 'Output directory', required: true, alias: 'o', placeholder: 'dir' },
-    target: { type: 'string', describe: 'Task id', required: true, placeholder: 'taskId' },
+    target: { type: 'string', describe: 'Task id (alternative to --modality)', placeholder: 'taskId' },
+    modality: { type: 'string', describe: 'Transformation to run, e.g. text-to-text', placeholder: 'from-to' },
+    from: { type: 'string', describe: 'Source modality (with --to)', placeholder: 'modality' },
+    to: { type: 'string', describe: 'Target modality (with --from)', placeholder: 'modality' },
+    prompt: { type: 'string', describe: 'Instructions passed to the recipe', placeholder: 'text' },
+    'prompt-file': { type: 'string', describe: 'Read the prompt from a file', placeholder: 'path' },
+    context: { type: 'string[]', describe: 'Reference directory: read, never transformed', placeholder: 'dir' },
     'input-type': { type: 'string', describe: 'Input modality, or "auto"', default: 'auto', placeholder: 'modality' },
     mode: { type: 'string', describe: 'batch | context | aggregate', default: 'batch', placeholder: 'mode' },
     recipe: { type: 'string', describe: 'Pin a recipe id', placeholder: 'recipeId' },
@@ -286,6 +294,55 @@ export const inferCommand: CommandDef = {
     const inputAbs = requireStr(args, 'input');
     const outputAbs = requireStr(args, 'output');
 
+    // ---- target: either a task id or a modality, never both ---------------
+    const modalityArg = normaliseModality({
+      ...(str(args, 'modality') ? { modality: str(args, 'modality')! } : {}),
+      ...(str(args, 'from') ? { from: str(args, 'from')! } : {}),
+      ...(str(args, 'to') ? { to: str(args, 'to')! } : {}),
+    });
+    const targetArg = str(args, 'target');
+    if (modalityArg && targetArg) {
+      throw new LaimaError('E_INVALID_ARGUMENT', '--modality and --target select the same thing in two ways', {
+        hint: 'Pass --modality text-to-image to let laima choose the task, or --target <taskId> to force one.',
+      });
+    }
+    if (!modalityArg && !targetArg) {
+      throw new LaimaError('E_INVALID_ARGUMENT', 'nothing to run: pass --modality or --target', {
+        hint: 'e.g. --modality text-to-text, or --target summarization. `laima modality list --runnable` shows what works here.',
+      });
+    }
+    const resolution = modalityArg ? resolveModalityTask(modalityArg, str(args, 'mode') ?? 'batch') : null;
+    const taskId = resolution ? resolution.task.id : targetArg!;
+    if (resolution) ctx.out.diag(`modality ${modalityArg}: ${resolution.reason}`);
+
+    // ---- prompt -----------------------------------------------------------
+    if (str(args, 'prompt') && str(args, 'prompt-file')) {
+      throw new LaimaError('E_INVALID_ARGUMENT', '--prompt and --prompt-file are mutually exclusive', {
+        hint: 'Give the text inline, or point at a file — not both.',
+      });
+    }
+    let prompt = str(args, 'prompt');
+    const promptFile = str(args, 'prompt-file');
+    if (promptFile) {
+      const f = Bun.file(promptFile);
+      if (!(await f.exists())) {
+        throw new LaimaError('E_NOT_FOUND', `prompt file does not exist: ${promptFile}`);
+      }
+      prompt = await f.text();
+    }
+
+    // ---- context ----------------------------------------------------------
+    // Verified eagerly: a reference folder that is silently dropped yields a
+    // confident answer computed without half its material.
+    const contextDirs: string[] = [];
+    for (const dir of list(args, 'context') ?? []) {
+      const abs = resolveAbs(dir);
+      const st = await stat(abs).catch(() => null);
+      if (!st) throw new LaimaError('E_INVALID_ARGUMENT', `context directory does not exist: ${dir}`);
+      if (!st.isDirectory()) throw new LaimaError('E_INVALID_ARGUMENT', `context path is not a directory: ${dir}`);
+      contextDirs.push(abs);
+    }
+
     let parameters: Record<string, unknown> = {};
     if (str(args, 'parameters-file')) {
       parameters = await Bun.file(str(args, 'parameters-file')!).json() as Record<string, unknown>;
@@ -296,8 +353,10 @@ export const inferCommand: CommandDef = {
 
     const step = makeStep({
       id: 'infer',
-      taskId: requireStr(args, 'target'),
+      taskId,
       inputPath: inputAbs,
+      ...(prompt ? { instructions: prompt } : {}),
+      ...(contextDirs.length > 0 ? { context: contextDirs } : {}),
       modality: (str(args, 'input-type') ?? 'auto') as Modality | 'auto',
       mode: (str(args, 'mode') ?? 'batch') as never,
       outputDirectory: outputAbs,
@@ -338,7 +397,19 @@ export const inferCommand: CommandDef = {
     }
 
     const outcome = result.outcomes[0]!;
-    ctx.out.result('infer', { runId: outcome.runId, state: outcome.state, output: resolveAbs(outputAbs) }, {
+    // The run record is read back rather than reconstructed: reporting a
+    // fingerprint the runner did not actually use would make caching
+    // unfalsifiable from the outside.
+    const record = outcome.runId ? await readRun(layout, outcome.runId).catch(() => null) : null;
+    ctx.out.result('infer', {
+      runId: outcome.runId,
+      state: outcome.state,
+      output: resolveAbs(outputAbs),
+      projectRoot: layout.root,
+      taskId,
+      ...(modalityArg ? { modality: modalityArg } : {}),
+      ...(record ? { fingerprint: record.fingerprint, inputFileCount: record.inputs.length } : {}),
+    }, {
       text: () => `${outcome.state}: run ${outcome.runId} -> ${resolveAbs(outputAbs)}`,
     });
   },

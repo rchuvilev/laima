@@ -76,6 +76,9 @@ function checkStep(step: unknown, path: string, c: Ctx, seenIds: Set<string>, in
     if (input.instructions !== undefined && !isStr(input.instructions)) {
       c.add(`${path}.input.instructions`, 'instructions must be a string');
     }
+    if (input.context !== undefined && !isStrArr(input.context)) {
+      c.add(`${path}.input.context`, 'context must be an array of directory paths');
+    }
     if (input.roles !== undefined) {
       if (!isObj(input.roles)) c.add(`${path}.input.roles`, 'roles must be an object');
       else for (const [role, pats] of Object.entries(input.roles)) {

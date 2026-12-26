@@ -98,8 +98,10 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
   const inputBlockers: string[] = [];
   let scan: ScanResult;
   let upstream: Artifact[];
+  let contextFiles: ScannedFile[] = [];
   try {
     ({ scan, upstream } = await resolveInputs(layout, project, step));
+    contextFiles = await resolveContext(layout, step);
   } catch (err) {
     if (!opts.dryRun) throw err;
     const le = toLaimaError(err);
@@ -153,6 +155,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
     engineVersion: probe.version ?? 'unknown',
     parameters,
     files: scan.files,
+    contextFiles,
     upstreamArtifacts: upstream,
   });
 
@@ -331,6 +334,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
       parameters,
       files: scan.files,
       upstream,
+      contextFiles,
       ...(step.input.instructions ? { instructions: step.input.instructions } : {}),
       stagingDir: paths.staging,
       mode: step.input.mode,
@@ -357,6 +361,35 @@ function fileToArtifact(runId: string) {
     sha256: '',
     parents: [],
   });
+}
+
+/**
+ * Reference directories (`--context`). These are read but never transformed,
+ * so they are kept OUT of `scan.files` entirely: putting them in would make
+ * the glossary itself an input document and double the work (C07).
+ *
+ * A missing context directory is an error, not a silent skip — a prompt that
+ * quietly loses half its reference material produces a plausible-looking
+ * wrong answer, which is the worst possible failure here.
+ */
+async function resolveContext(layout: ProjectLayout, step: Step): Promise<ScannedFile[]> {
+  const dirs = step.input.context ?? [];
+  if (dirs.length === 0) return [];
+
+  const out: ScannedFile[] = [];
+  for (const dir of dirs) {
+    const resolved = resolveUserPath(layout.root, dir);
+    const scan = await scanContext(resolved.path, {
+      recursive: true,
+      // Context is reference material of any modality: it is not filtered by
+      // the step's input modality, which applies to what is transformed.
+      modality: 'auto',
+    });
+    for (const f of scan.files) {
+      out.push({ ...f, role: f.role ?? 'reference' });
+    }
+  }
+  return out;
 }
 
 async function resolveInputs(
