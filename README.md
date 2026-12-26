@@ -7,11 +7,43 @@ authoritative interface.
 > **Status: v0.1.0 — a working foundation, not v1.0.**
 > The CLI, project model, context scanner, run engine, artifact pipeline,
 > catalog, ranking and a Neutralino/React GUI are implemented and tested.
-> **No third-party inference engine is qualified yet**, so only the
-> deterministic builtin recipes and your own Bun scripts actually run on this
-> build. See [docs/STATUS.md](docs/STATUS.md) for the exact, measured scope —
-> it lists what is done, what is partial and what is absent, with no capability
-> claimed that has not been demonstrated.
+> Real models run in-process through **transformers.js** (ONNX), alongside the
+> deterministic builtin recipes and your own Bun scripts. Every *native*
+> engine in the catalog (llama.cpp, whisper.cpp, sd.cpp, sherpa, irodori) is
+> still a `candidate` whose binary is absent here. See
+> [docs/STATUS.md](docs/STATUS.md) for the exact, measured scope — no
+> capability is claimed that has not been demonstrated.
+
+## Run a prompt against your files
+
+laima is not a file converter with a prompt flag. `--prompt` is a **request
+executed against the corpus**:
+
+```sh
+npx laima-cli infer \
+  --input ./documents --output ./answer \
+  --context ./glossary \
+  --target question-answering --mode context \
+  --recipe transformers-js-semantic-query --recipe-version 0.1.0 \
+  --allow-candidate \
+  --prompt "which documents mention amounts in euro"
+```
+
+`--input` is transformed, `--context` is read but never modified, and the
+prompt is embedded and ranked against both. The answer is written as
+`answer.json` + `answer.md`, citing the file each hit came from.
+
+**Why retrieval and not generation.** Measured on an aarch64/musl phone:
+multilingual-e5-small embeds in 12 s cold / 0.5 s warm, while the only
+locally runnable generative model (Florence-2-base, 265 MB) needed
+**78–115 s per image** and invented "a man in a suit" for an image that
+contained nothing but text. Ranking does not fabricate; that is the point.
+
+**Scores are reported with their spread, not as confidence.** An unrelated
+query scored 0.804 against an invoice — higher than the 0.803 a relevant
+query scored for the same file. Absolute cosines are not a usable threshold
+here, so `answer.json` carries `scoreSpread` and flags weak discrimination
+instead of hiding it behind a cutoff.
 
 ## Why the "candidate" wording matters
 
@@ -33,15 +65,31 @@ prose:
 ## Install
 
 ```sh
-npx laima doctor        # no install step; needs Bun on PATH
+npx laima-cli --help          # no install, plain node >= 18
+# or
+npm i -g laima-cli
 ```
 
-**Bun is a hard requirement**, not a preference: laima runs TypeScript directly
-and uses Bun's process and filesystem APIs. If it is missing, the launcher says
-so and exits 3 rather than failing with a cryptic `env: bun` error.
+**Node is enough for the CLI.** The published package ships a prebuilt bundle
+(`dist/cli.mjs`), and `laima --version`, `modality list`, `task list`,
+`engine list`, `recipe list`, `system info`, `doctor` and a real `infer` run
+that writes artifacts were all verified on plain node with bun removed from
+PATH. Where Bun APIs are needed on a read path they are shimmed in
+`src/core/runtime-compat.ts`.
+
+Bun is still required to run the TypeScript sources directly (development,
+`bun run src/cli/index.ts`) and for engines that shell out; the launcher falls
+back to it automatically when the bundle is absent.
 
 ```sh
 curl -fsSL https://bun.sh/install | bash      # or: brew install oven-sh/bun/bun
+```
+
+To enable the model-backed recipes, provision the ONNX runtime and weights
+once (nothing is downloaded implicitly, ever):
+
+```sh
+sh scripts/provision-transformers.sh
 ```
 
 From a checkout, for development:
@@ -50,7 +98,20 @@ From a checkout, for development:
 git clone https://github.com/rchuvilev/laima.git
 cd laima
 npm install          # see docs/STATUS.md for why npm and not bun install
+npm run build        # produces dist/cli.mjs, which is what npx runs
 ```
+
+## Which transformations actually run
+
+```sh
+laima modality list              # all 31 declared transformations
+laima modality list --runnable   # only those with a verified recipe here
+```
+
+A transformation being listed is **not** a claim that it runs. The catalog
+declares 31 modalities across 56 tasks; on a given machine only the ones whose
+engine is present will execute, and `modality list` shows the status and the
+engine for each so the two are never conflated.
 
 ## Quickstart
 
