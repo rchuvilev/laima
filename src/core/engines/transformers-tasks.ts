@@ -160,6 +160,18 @@ export async function captionImage(path: string): Promise<string> {
  * handed over as a raw RGB buffer — no image codec in laima, and no new
  * dependency.
  */
+/** Native pixel dimensions of an image, via ffprobe. */
+export async function imageSize(path: string): Promise<{ width: number; height: number }> {
+  const probe = await runProcess({
+    argv: ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', path],
+    timeoutMs: 60_000,
+  });
+  const m = /(\d+)x(\d+)/.exec(probe.stdout.trim());
+  if (!m) throw new LaimaError('E_EXECUTION_FAILED', `cannot read image dimensions of ${path}`);
+  return { width: Number(m[1]), height: Number(m[2]) };
+}
+
 async function loadImage(path: string, size?: { width: number; height: number }): Promise<unknown> {
   const lib = await loadTransformers();
   const RawImage = (lib as unknown as {
@@ -202,6 +214,47 @@ async function loadImage(path: string, size?: { width: number; height: number })
       `decoded ${rgb.byteLength} bytes for ${width}x${height} image, expected ${expected}`);
   }
   return new RawImage(new Uint8ClampedArray(rgb.buffer.slice(rgb.byteOffset, rgb.byteOffset + expected)), width, height, 3);
+}
+
+export interface Detection {
+  label: string;
+  score: number;
+  box: { xmin: number; ymin: number; xmax: number; ymax: number };
+}
+
+/**
+ * Object detection (replaces realesrgan/rife-adjacent vision tasks and the
+ * absent llama-cpp-mtmd detection path).
+ *
+ * DETR is fully convolutional, so the image is passed at its NATIVE size
+ * rather than squashed to a fixed square: resizing to 224x224 would move
+ * every returned box away from where the object actually is.
+ */
+export async function detectObjects(path: string, threshold = 0.5): Promise<Detection[]> {
+  const pipe = await pipelineFor('object-detection', 'detr-resnet-50', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown, o?: Record<string, unknown>) => Promise<Detection[]>;
+  // DETR's processor wants shortest_edge=800. Doing that scale in ffmpeg
+  // means RawImage.resize -> toSharp() is never reached; the box coordinates
+  // are then rescaled back to the original geometry below.
+  const original = await imageSize(path);
+  const scale = 800 / Math.min(original.width, original.height);
+  const width = Math.round(original.width * scale);
+  const height = Math.round(original.height * scale);
+  const image = await loadImage(path, { width, height });
+  const out = await pipe(image, { threshold, percentage: false });
+  // Boxes come back in the SCALED geometry; reporting them unchanged would
+  // point at the wrong pixels of the file the user passed in.
+  return out.map((d) => ({
+    label: d.label,
+    score: Number(d.score.toFixed(4)),
+    box: {
+      xmin: Math.round(d.box.xmin / scale),
+      ymin: Math.round(d.box.ymin / scale),
+      xmax: Math.round(d.box.xmax / scale),
+      ymax: Math.round(d.box.ymax / scale),
+    },
+  }));
 }
 
 export interface Speech { samples: Float32Array; sampleRate: number }

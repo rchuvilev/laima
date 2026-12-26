@@ -217,6 +217,21 @@ function tmpdirSync(): string {
  * fetch of a virtual URL. Interceptors STACK: each model registers its own
  * files and an unrecognised request falls through to the previous handler.
  */
+/**
+ * Per-model preprocessor_config.json patches, applied as the file is served.
+ *
+ * 🔴 Why patch the FILE rather than pass pipeline options: transformers.js
+ * reads these flags straight out of preprocessor_config.json, and nothing
+ * passed to `pipeline()` overrides them. With do_resize left on, RawImage
+ * .resize() calls toSharp() and the whole path dies with
+ * "sharp_default is not a function" — sharp is absent by design here, and
+ * ffmpeg has already produced the exact geometry the model needs.
+ */
+export const PROCESSOR_OVERRIDES: Record<string, Record<string, unknown>> = {
+  'detr-resnet-50': { do_resize: false, do_pad: false },
+  'vit-gpt2-image-captioning': { do_resize: false },
+};
+
 export function serveModelFiles(
   lib: TransformersLib,
   marker: string,
@@ -234,8 +249,15 @@ export function serveModelFiles(
       rel = aliases[rel] ?? rel;
       const onDisk = files[rel];
       if (onDisk) {
-        const file = readFileAt(onDisk);
-        if (await file.exists()) return new Response(await file.arrayBuffer());
+        const f = readFileAt(onDisk);
+        if (await f.exists()) {
+          const patch = PROCESSOR_OVERRIDES[marker.replace(/\/$/, '')];
+          if (patch && rel === 'preprocessor_config.json') {
+            const cfg = { ...(await f.json() as Record<string, unknown>), ...patch };
+            return new Response(JSON.stringify(cfg));
+          }
+          return new Response(await f.arrayBuffer());
+        }
       }
       // A file this interceptor OWNS but cannot find is a 404, not a
       // fall-through: falling through would turn a provisioning bug into a
