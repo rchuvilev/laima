@@ -20,8 +20,9 @@
     "prepack": "npm run build:ui:prod && npm run build",
     "smoke": "sh scripts/smoke.sh",
     "check:traceability": "sh scripts/check-traceability.sh",
-    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui && npm run build",
-    "build": "bun build src/cli/index.ts --target node --format esm --outfile dist/cli.mjs"
+    "verify": "npm run typecheck && bun test tests && npm run check:traceability && npm run smoke && npm run build:ui && npm run build && npm run e2e",
+    "build": "bun build src/cli/index.ts --target node --format esm --outfile dist/cli.mjs",
+    "e2e": "sh scripts/e2e-modalities.sh"
   },
   "devDependencies": {
     "@types/bun": "1.4.0",
@@ -63,7 +64,8 @@
     "docs/CLI.md",
     "docs/STATUS.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "scripts/e2e-modalities.sh"
   ],
   "optionalDependencies": {
     "@neutralinojs/neu": "^11.8.0"

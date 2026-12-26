@@ -94,6 +94,15 @@ export async function runProcess(opts: RunProcessOptions): Promise<ProcessResult
     }
   }
 
+  // The Bun path below is deliberately untouched: ADR 0005 identified its
+  // concurrent pipe draining and process-group kill as the risky part of a
+  // Node port, and it is explicitly tested. Node gets a separate narrower
+  // implementation rather than a rewrite of this one.
+  if (typeof (globalThis as { Bun?: unknown }).Bun === 'undefined') {
+    const { runProcessNode } = await import('./spawn-node.ts');
+    return runProcessNode(opts);
+  }
+
   const maxBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const started = Date.now();

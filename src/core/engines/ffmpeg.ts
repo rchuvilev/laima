@@ -2,6 +2,7 @@ import { join, basename, extname } from 'node:path';
 import type { Adapter, ExecuteContext } from './adapter.ts';
 import { registerAdapter } from './adapter.ts';
 import { ensureDir } from '../fsx.ts';
+import { which as whichBin } from '../runtime-compat.ts';
 import { runProcess } from '../process/spawn.ts';
 import { LaimaError } from '../../contracts/errors.ts';
 
@@ -19,7 +20,7 @@ export const ffmpegAdapter: Adapter = {
   id: 'ffmpeg',
 
   async probe() {
-    const path = Bun.which('ffmpeg');
+    const path = whichBin('ffmpeg');
     if (!path) {
       return { available: false, version: null, reason: 'ffmpeg not found on PATH' };
     }
@@ -39,7 +40,7 @@ export const ffmpegAdapter: Adapter = {
   },
 
   async execute(ctx: ExecuteContext): Promise<void> {
-    const ffmpeg = Bun.which('ffmpeg');
+    const ffmpeg = whichBin('ffmpeg');
     if (!ffmpeg) {
       throw new LaimaError('E_UNAVAILABLE', 'ffmpeg is not installed', {
         hint: 'Install ffmpeg and ensure it is on PATH. laima does not install engines implicitly.',

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { file as readFileAt, write as writeOut } from '../runtime-compat.ts';
 
 /**
  * Transformers.js runtime — the ONLY engine family that actually executes a
@@ -92,22 +93,22 @@ async function materializeLib(): Promise<string> {
     'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm',
     'transformers.web.js',
   ]) {
-    const src = Bun.file(v(name));
+    const src = readFileAt(v(name));
     if (!(await src.exists())) continue;
-    const dst = Bun.file(b(name));
+    const dst = readFileAt(b(name));
     if ((await dst.exists()) && dst.size === src.size) continue;
-    await Bun.write(b(name), src);
+    await writeOut(b(name), src);
   }
 
   const patch = async (src: string, dst: string, map: [string, string][]): Promise<void> => {
-    if (await Bun.file(dst).exists()) return;
-    let code = await Bun.file(src).text();
+    if (await readFileAt(dst).exists()) return;
+    let code = await readFileAt(src).text();
     for (const [name, path] of map) {
       code = code
         .replaceAll(`"${name}"`, JSON.stringify(path))
         .replaceAll(`'${name}'`, JSON.stringify(path));
     }
-    await Bun.write(dst, code);
+    await writeOut(dst, code);
   };
 
   const common = b('ort-common.mjs');
@@ -233,7 +234,7 @@ export function serveModelFiles(
       rel = aliases[rel] ?? rel;
       const onDisk = files[rel];
       if (onDisk) {
-        const file = Bun.file(onDisk);
+        const file = readFileAt(onDisk);
         if (await file.exists()) return new Response(await file.arrayBuffer());
       }
       // A file this interceptor OWNS but cannot find is a 404, not a

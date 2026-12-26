@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Adapter, ExecuteContext } from './adapter.ts';
 import { registerAdapter } from './adapter.ts';
 import { ensureDir } from '../fsx.ts';
+import { file as readFileAt, write as writeOut } from '../runtime-compat.ts';
 import { LaimaError } from '../../contracts/errors.ts';
 import {
   loadTransformers, embedTexts, cosine,
@@ -43,7 +44,7 @@ export const transformersAdapter: Adapter = {
     // runtimes into one cache entry.
     let version: string | null = null;
     try {
-      const meta = Bun.file(join(modelDir('..'), '..', 'vendor', 'version.json'));
+      const meta = readFileAt(join(modelDir('..'), '..', 'vendor', 'version.json'));
       if (await meta.exists()) {
         version = ((await meta.json()) as { version?: string }).version ?? null;
       }
@@ -85,7 +86,7 @@ export const transformersAdapter: Adapter = {
 /** Embeds every input file and writes one vector record per file. */
 async function embedFiles(ctx: ExecuteContext): Promise<void> {
   const texts: string[] = [];
-  for (const f of ctx.files) texts.push(await Bun.file(f.absolutePath).text());
+  for (const f of ctx.files) texts.push(await readFileAt(f.absolutePath).text());
   // e5 wants an explicit prefix; documents are passages.
   const vectors = await embedTexts(texts.map((t) => `passage: ${t}`));
   const records = ctx.files.map((f, i) => ({
@@ -93,7 +94,7 @@ async function embedFiles(ctx: ExecuteContext): Promise<void> {
     dims: vectors[i]!.length,
     vector: vectors[i]!,
   }));
-  await Bun.write(join(ctx.stagingDir, 'embeddings.json'), JSON.stringify(records, null, 2));
+  await writeOut(join(ctx.stagingDir, 'embeddings.json'), JSON.stringify(records, null, 2));
 }
 
 /**
@@ -132,10 +133,10 @@ async function semanticQuery(ctx: ExecuteContext): Promise<void> {
   // distinguishable in the output so the caller can see where a hit came from.
   const docs: { path: string; text: string; origin: 'input' | 'context' }[] = [];
   for (const f of ctx.files) {
-    docs.push({ path: f.relativePath, text: await Bun.file(f.absolutePath).text(), origin: 'input' });
+    docs.push({ path: f.relativePath, text: await readFileAt(f.absolutePath).text(), origin: 'input' });
   }
   for (const f of ctx.contextFiles ?? []) {
-    docs.push({ path: f.relativePath, text: await Bun.file(f.absolutePath).text(), origin: 'context' });
+    docs.push({ path: f.relativePath, text: await readFileAt(f.absolutePath).text(), origin: 'context' });
   }
   if (docs.length === 0) {
     throw new LaimaError('E_INVALID_ARGUMENT', 'no documents to query');
@@ -169,7 +170,7 @@ async function semanticQuery(ctx: ExecuteContext): Promise<void> {
       excerpt: r.text.slice(0, 500),
     })),
   };
-  await Bun.write(join(ctx.stagingDir, 'answer.json'), JSON.stringify(answer, null, 2));
+  await writeOut(join(ctx.stagingDir, 'answer.json'), JSON.stringify(answer, null, 2));
 
   const lines = [
     `# ${prompt}`,
@@ -179,7 +180,7 @@ async function semanticQuery(ctx: ExecuteContext): Promise<void> {
     '',
     ...ranked.map((r, i) => `${i + 1}. **${r.path}** (${r.origin}, score ${r.score.toFixed(4)})\n\n   ${r.text.slice(0, 300).replace(/\n/g, ' ')}`),
   ];
-  await Bun.write(join(ctx.stagingDir, 'answer.md'), lines.join('\n'));
+  await writeOut(join(ctx.stagingDir, 'answer.md'), lines.join('\n'));
 }
 
 function clampInt(v: unknown, lo: number, hi: number, dflt: number): number {
