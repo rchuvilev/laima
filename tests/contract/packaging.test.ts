@@ -119,3 +119,14 @@ describe('npm package', () => {
     expect(engines.bun).toBeUndefined();
   });
 });
+
+describe('version consistency', () => {
+  test('the CLI VERSION matches package.json', async () => {
+    // The first publish shipped 1.0.0 and printed "laima 0.1.0".
+    const pkg = await manifest();
+    const src = await readFile(join(ROOT, 'src/cli/index.ts'), 'utf8');
+    const m = /export const VERSION = '([^']+)'/.exec(src);
+    expect(m, 'VERSION constant not found').not.toBeNull();
+    expect(m![1]).toBe(pkg.version as string);
+  });
+});

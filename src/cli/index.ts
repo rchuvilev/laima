@@ -22,7 +22,11 @@ import {
 import { makeRequestCommand } from './commands/request.ts';
 import { uiCommand } from './commands/ui.ts';
 
-export const VERSION = '0.1.0';
+// 🔴 Kept in step with package.json BY A TEST, not by discipline: the
+// published 1.0.0 reported "laima 0.1.0" because this constant was never
+// touched, and a version string that lies is worse than none when someone
+// is reporting a bug.
+export const VERSION = '1.0.1';
 
 export function buildRouter(): Router {
   return new Router().register(

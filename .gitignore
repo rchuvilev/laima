@@ -25,3 +25,4 @@ bun.lock
 # Scratch laima projects created by poking the CLI/GUI from the repo root.
 /project/
 .idea/
+.npmrc
