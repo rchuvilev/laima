@@ -32,6 +32,7 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-tts': 'mms-tts-eng',
   'transformers-js-upscale': 'swin2SR-classical-sr-x2-64',
   'transformers-js-segmentation': 'segformer-b0-ade',
+  'transformers-js-text-generation': 'LaMini-Flan-T5-248M',
   'transformers-js-depth': 'depth-anything-small',
   'transformers-js-video-transcription': 'whisper-base',
   'transformers-js-image-classification': 'vit-base-patch16-224',
@@ -93,6 +94,7 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-tts': return runTts(ctx);
       case 'transformers-js-upscale': return runUpscale(ctx);
       case 'transformers-js-segmentation': return runSegmentation(ctx);
+      case 'transformers-js-text-generation': return runGenerate(ctx);
       case 'transformers-js-depth': return runDepth(ctx);
       case 'transformers-js-video-transcription': return runAsr(ctx);
       case 'transformers-js-image-classification': return runClassify(ctx);
@@ -214,6 +216,22 @@ async function runDepth(ctx: ExecuteContext): Promise<void> {
     const d = await estimateDepth(f.absolutePath);
     await writePng(d.data, d.width, d.height,
       join(ctx.stagingDir, outName(f.relativePath, '.depth.png')));
+  }
+}
+
+async function runGenerate(ctx: ExecuteContext): Promise<void> {
+  const { generateText } = await import('./transformers-tasks.ts');
+  const instruction = (ctx.instructions ?? '').trim();
+  if (!instruction) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'text generation needs an instruction', {
+      hint: 'e.g. --prompt "Summarise in one sentence."',
+    });
+  }
+  const maxNewTokens = clampInt(ctx.parameters.maxNewTokens, 1, 1024, 128);
+  for (const f of ctx.files) {
+    const input = await readFileAt(f.absolutePath).text();
+    const out = await generateText(instruction, input, maxNewTokens);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.generated.txt')), `${out}\n`);
   }
 }
 

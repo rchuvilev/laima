@@ -349,6 +349,30 @@ async function writeProcessBytes(argv: string[], input: Uint8Array): Promise<voi
   });
 }
 
+/**
+ * Instruction-following text generation (text-to-text WITH a prompt).
+ *
+ * This is the pair the catalog had been declaring through llama-cpp, whose
+ * binary does not exist here, and through claude-code/codex, which are
+ * network services. LaMini-Flan-T5 is seq2seq and small enough to run on
+ * CPU/WASM, so a prompt can finally TRANSFORM text rather than only retrieve
+ * over it.
+ *
+ * It is genuinely small: expect short, literal completions, and judge it as
+ * a 248M model rather than as a chat assistant.
+ */
+export async function generateText(
+  instruction: string, input: string, maxNewTokens = 128,
+): Promise<string> {
+  const pipe = await pipelineFor('text2text-generation', 'LaMini-Flan-T5-248M', [
+    'onnx/encoder_model_quantized.onnx',
+    'onnx/decoder_model_merged_quantized.onnx',
+  ]) as (t: string, o?: Record<string, unknown>) => Promise<{ generated_text: string }[]>;
+  const prompt = input.trim() ? `${instruction.trim()}\n\n${input.trim()}` : instruction.trim();
+  const out = await pipe(prompt, { max_new_tokens: maxNewTokens });
+  return (out[0]?.generated_text ?? '').trim();
+}
+
 export interface Labelled { label: string; score: number }
 
 /** Image classification (image-to-json): ViT over ImageNet-1k. */

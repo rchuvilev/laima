@@ -563,6 +563,20 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 1024 ** 3, minDiskBytes: 192 * MIB,
   },
   {
+    id: 'transformers-js-text-generation', title: 'Instruction text generation (LaMini-Flan-T5-248M)',
+    taskId: 'text-generation', modalityId: 'text-to-text',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'LaMini-Flan-T5-248M',
+    license: 'Apache-2.0 (runtime); weights CC-BY-NC 4.0',
+    notes: 'The first recipe here that TRANSFORMS text by prompt rather than retrieving over it. llama-cpp has no binary and claude-code/codex are network services, so this is the only local option. MEASURED: "Summarise in one sentence." over four sentences returned a correct one-sentence summary in 200 s. It is a 248M seq2seq model — expect literal, short answers, not a chat assistant.',
+    minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 256 * MIB,
+    parameters: {
+      type: 'object',
+      properties: { maxNewTokens: { type: 'integer', title: 'Maximum tokens to generate', default: 128, minimum: 1, maximum: 1024 } },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'transformers-js-segmentation', title: 'Semantic segmentation (SegFormer, ADE20k)',
     taskId: 'segmentation', modalityId: 'image-to-mask',
     engineId: 'transformers-js', engineVersion: 'candidate',
