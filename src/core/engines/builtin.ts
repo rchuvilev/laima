@@ -40,6 +40,7 @@ export const builtinAdapter: Adapter = {
       case 'builtin-index-folder': return indexFolder(ctx);
       case 'builtin-extract-text-plain': return extractText(ctx);
       case 'builtin-data-analysis-csv': return analyseCsv(ctx);
+      case 'builtin-forecast-timeseries': return forecastSeries(ctx);
       default:
         throw new LaimaError('E_UNAVAILABLE', `the builtin adapter has no implementation for recipe "${ctx.recipe.id}"`, {
           hint: 'This recipe declares adapterId "builtin" but no handler exists. That is a catalog bug.',
@@ -161,6 +162,72 @@ function stripHtml(html: string): string {
     .trim();
 }
 
+/**
+ * Forecasting and anomaly detection over a numeric series (timeseries-to-json).
+ *
+ * Deliberately NOT a model: linear least squares plus a residual z-score is
+ * the honest baseline for a short series, it is explainable, and it runs in
+ * milliseconds where every ONNX recipe here costs minutes. A model that
+ * cannot beat this on the data at hand would be ceremony.
+ */
+async function forecastSeries(ctx: ExecuteContext): Promise<void> {
+  const horizon = clampInt(ctx.parameters.horizon, 1, 1000, 5);
+  const z = clampFloat(ctx.parameters.anomalyZ, 0.1, 10, 2.5);
+
+  for (const file of ctx.files) {
+    const text = await readText(file.absolutePath);
+    const rows = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // Accept a bare column of numbers or the LAST numeric column of a CSV,
+    // so the same recipe reads both shapes without a format flag.
+    const values: number[] = [];
+    for (const row of rows) {
+      const cells = row.split(/[,;\t]/).map((c) => c.trim());
+      const last = cells[cells.length - 1] ?? '';
+      const n = Number(last);
+      if (Number.isFinite(n) && last !== '') values.push(n);
+    }
+    if (values.length < 3) {
+      throw new LaimaError('E_INVALID_ARGUMENT',
+        `${file.relativePath}: need at least 3 numeric points, found ${values.length}`, {
+          hint: 'One number per line, or a CSV whose last column is numeric.',
+        });
+    }
+
+    const n = values.length;
+    let sx = 0; let sy = 0; let sxy = 0; let sxx = 0;
+    for (let i = 0; i < n; i++) {
+      sx += i; sy += values[i]!; sxy += i * values[i]!; sxx += i * i;
+    }
+    const denom = n * sxx - sx * sx;
+    const slope = denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
+    const intercept = (sy - slope * sx) / n;
+
+    const residuals = values.map((v, i) => v - (intercept + slope * i));
+    const mean = residuals.reduce((a, b) => a + b, 0) / n;
+    const variance = residuals.reduce((a, b) => a + (b - mean) ** 2, 0) / n;
+    const sd = Math.sqrt(variance);
+
+    const anomalies = residuals
+      .map((r, i) => ({ index: i, value: values[i]!, residual: Number(r.toFixed(6)), zScore: sd === 0 ? 0 : Number((Math.abs(r - mean) / sd).toFixed(4)) }))
+      .filter((a) => a.zScore >= z);
+
+    const forecast = Array.from({ length: horizon }, (_, k) => ({
+      index: n + k,
+      value: Number((intercept + slope * (n + k)).toFixed(6)),
+    }));
+
+    await writeJsonAtomic(join(ctx.stagingDir, `${basename(file.relativePath, extname(file.relativePath))}.forecast.json`), {
+      source: file.relativePath,
+      points: n,
+      trend: { slope: Number(slope.toFixed(6)), intercept: Number(intercept.toFixed(6)) },
+      residualStdDev: Number(sd.toFixed(6)),
+      anomalyThresholdZ: z,
+      anomalies,
+      forecast,
+    });
+  }
+}
+
 async function analyseCsv(ctx: ExecuteContext): Promise<void> {
   const requested = String(ctx.parameters.delimiter ?? 'auto');
   let done = 0;
@@ -255,3 +322,13 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
 }
 
 registerAdapter(builtinAdapter);
+
+function clampInt(v: unknown, lo: number, hi: number, dflt: number): number {
+  const n = typeof v === 'number' ? Math.trunc(v) : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+function clampFloat(v: unknown, lo: number, hi: number, dflt: number): number {
+  const n = typeof v === 'number' ? v : Number.NaN;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}

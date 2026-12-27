@@ -613,6 +613,22 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 512 * MIB,
   },
   {
+    id: 'builtin-forecast-timeseries', title: 'Trend forecast and anomaly detection',
+    taskId: 'forecasting', modalityId: 'timeseries-to-json',
+    engineId: 'builtin', engineVersion: '1.0.0',
+    license: 'MIT',
+    notes: 'timeseries-to-json had NO recipe. Least-squares trend plus residual z-score: explainable, runs in milliseconds, and reads either a bare column of numbers or the last numeric column of a CSV. A model would have to beat this baseline to be worth its minutes.',
+    minMemoryBytes: 128 * MIB, minDiskBytes: 8 * MIB,
+    parameters: {
+      type: 'object',
+      properties: {
+        horizon: { type: 'integer', title: 'Points to forecast', default: 5, minimum: 1, maximum: 1000 },
+        anomalyZ: { type: 'number', title: 'Z-score threshold for an anomaly', default: 2.5, minimum: 0.1, maximum: 10 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'ffmpeg-audio-denoise', title: 'Audio denoise (ffmpeg afftdn)',
     taskId: 'speech-denoise', modalityId: 'audio-to-audio',
     engineId: 'ffmpeg', engineVersion: '>=6',
