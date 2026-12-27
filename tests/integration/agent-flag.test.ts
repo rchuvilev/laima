@@ -52,6 +52,32 @@ describe('--agent selection', () => {
 });
 
 describe('agent capability map', () => {
+  test('agents cover the pairs that need JUDGEMENT, and only those', async () => {
+    // 🔴 This records WHY the agent list is 6 of 31, so a future reader does
+    // not read the gap as an oversight.
+    //
+    // An agent is reachable only where BOTH sides are text-shaped AND the
+    // task needs judgement. That excludes two groups:
+    //
+    //  1. Non-text modalities (image/audio/video/embedding/mesh). The CLI
+    //     agents take text on stdin; `claude --file` wants a server-side
+    //     file_id, not a local path. Captioning an image through an agent
+    //     would mean uploading it, which the adapter's disabled network
+    //     tools forbid by design.
+    //  2. Deterministic text tasks — chunk, index, data-analysis,
+    //     forecasting. These have exact answers that a builtin computes in
+    //     milliseconds for free. Routing them to a billable model that is
+    //     also WORSE at arithmetic would be a strict regression.
+    const pairs = agentModalities('claude-code');
+    for (const p of pairs) {
+      expect(p, `${p} should be text-shaped on both sides`)
+        .toMatch(/^(text|code|document|mixed)-to-(text|code|json)$/);
+    }
+    // Positive control: a deterministic pair stays OFF the agent list.
+    expect(pairs).not.toContain('table-to-json');
+    expect(pairs).not.toContain('timeseries-to-json');
+  });
+
   test('claude reports the pairs it actually has recipes for', () => {
     const pairs = agentModalities('claude-code');
     expect(pairs.length).toBeGreaterThan(0);

@@ -758,6 +758,22 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     },
   },
   {
+    id: 'claude-code-structured-extraction', title: 'Claude Code: structured extraction by prompt',
+    taskId: 'structured-extraction', modalityId: 'text-to-json',
+    engineId: 'claude-code', engineVersion: 'candidate',
+    license: 'Proprietary service; your own account and billing',
+    notes: 'text-to-json previously reached an agent only through chunking, which is deterministic and needs no judgement. structured-extraction is the opposite: the prompt names what to pull out of free text. Guided by skills/text-to-json/SKILL.md. COSTS MONEY.',
+    minMemoryBytes: 512 * MIB, minDiskBytes: 16 * MIB,
+  },
+  {
+    id: 'codex-structured-extraction', title: 'Codex: structured extraction by prompt',
+    taskId: 'structured-extraction', modalityId: 'text-to-json',
+    engineId: 'codex', engineVersion: 'candidate',
+    license: 'Proprietary service; your own account and billing',
+    notes: 'text-to-json previously reached an agent only through chunking, which is deterministic and needs no judgement. structured-extraction is the opposite: the prompt names what to pull out of free text. Guided by skills/text-to-json/SKILL.md. COSTS MONEY.',
+    minMemoryBytes: 512 * MIB, minDiskBytes: 16 * MIB,
+  },
+  {
     id: 'builtin-forecast-timeseries', title: 'Trend forecast and anomaly detection',
     taskId: 'forecasting', modalityId: 'timeseries-to-json',
     engineId: 'builtin', engineVersion: '1.0.0',
