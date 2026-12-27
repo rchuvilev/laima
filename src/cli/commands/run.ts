@@ -11,7 +11,8 @@ import { scanContext } from '../../core/context/scanner.ts';
 import { buildSystemProfile, detectEngines } from '../../core/system/profile.ts';
 import { fmtBytes } from '../../core/ranking/rank.ts';
 import { listRecipes, isVerified } from '../../core/catalog/recipes.ts';
-import { normaliseModality, resolveModalityTask } from '../../core/catalog/modality.ts';
+import { normaliseModality, resolveModalityTask, agentRecipeFor, agentModalities } from '../../core/catalog/modality.ts';
+import { getTask } from '../../core/catalog/tasks.ts';
 import { stat } from 'node:fs/promises';
 import { file } from '../../core/runtime-compat.ts';
 import type { Modality } from '../../contracts/types.ts';
@@ -264,6 +265,7 @@ export const inferCommand: CommandDef = {
     modality: { type: 'string', describe: 'Transformation to run, e.g. text-to-text', placeholder: 'from-to' },
     from: { type: 'string', describe: 'Source modality (with --to)', placeholder: 'modality' },
     to: { type: 'string', describe: 'Target modality (with --from)', placeholder: 'modality' },
+    agent: { type: 'string', describe: 'Run through a coding agent: claude | codex', placeholder: 'name' },
     prompt: { type: 'string', describe: 'Instructions passed to the recipe', placeholder: 'text' },
     'prompt-file': { type: 'string', describe: 'Read the prompt from a file', placeholder: 'path' },
     context: { type: 'string[]', describe: 'Reference directory: read, never transformed', placeholder: 'dir' },
@@ -312,9 +314,40 @@ export const inferCommand: CommandDef = {
         hint: 'e.g. --modality text-to-text, or --target summarization. `laima modality list --runnable` shows what works here.',
       });
     }
+    // ---- agent selection -------------------------------------------------
+    // An empty --agent is treated as absent, so `--agent ""` from a script
+    // with an unset variable runs locally instead of failing.
+    const agentArg = (str(args, 'agent') ?? '').trim();
+    const AGENT_ENGINES: Record<string, string> = { claude: 'claude-code', codex: 'codex' };
+    if (agentArg && !AGENT_ENGINES[agentArg]) {
+      throw new LaimaError('E_INVALID_ARGUMENT', `unknown agent "${agentArg}"`, {
+        hint: `Known agents: ${Object.keys(AGENT_ENGINES).join(', ')}. Omit --agent to run locally.`,
+      });
+    }
+    if (agentArg && str(args, 'recipe')) {
+      throw new LaimaError('E_INVALID_ARGUMENT', '--agent and --recipe both choose the recipe', {
+        hint: 'Pass --agent to let laima pick that agent\'s recipe, or --recipe to pin one exactly.',
+      });
+    }
+
     const resolution = modalityArg ? resolveModalityTask(modalityArg, str(args, 'mode') ?? 'batch') : null;
     const taskId = resolution ? resolution.task.id : targetArg!;
     if (resolution) ctx.out.diag(`modality ${modalityArg}: ${resolution.reason}`);
+
+    let agentRecipe: string | null = null;
+    if (agentArg) {
+      const engineId = AGENT_ENGINES[agentArg]!;
+      const pair = modalityArg ?? inferModalityOfTask(taskId);
+      agentRecipe = pair ? agentRecipeFor(pair, engineId, str(args, 'mode') ?? 'batch') : null;
+      if (!agentRecipe) {
+        throw new LaimaError('E_UNAVAILABLE',
+          `${agentArg} has no recipe for ${pair ?? taskId}`, {
+            hint: `Pairs ${agentArg} can run: ${agentModalities(engineId).join(', ') || 'none'}.`,
+            details: { agent: agentArg, modality: pair ?? null, taskId },
+          });
+      }
+      ctx.out.diag(`agent ${agentArg}: recipe ${agentRecipe}`);
+    }
 
     // ---- prompt -----------------------------------------------------------
     if (str(args, 'prompt') && str(args, 'prompt-file')) {
@@ -365,8 +398,12 @@ export const inferCommand: CommandDef = {
       exclude: list(args, 'exclude'),
       recursive: bool(args, 'recursive'),
       profile: (str(args, 'profile') ?? 'balanced') as never,
-      ...(str(args, 'recipe') ? { recipeId: str(args, 'recipe')! } : {}),
-      ...(str(args, 'recipe-version') ? { recipeVersion: str(args, 'recipe-version')! } : {}),
+      ...(agentRecipe
+        ? { recipeId: agentRecipe, recipeVersion: '0.1.0' }
+        : {
+          ...(str(args, 'recipe') ? { recipeId: str(args, 'recipe')! } : {}),
+          ...(str(args, 'recipe-version') ? { recipeVersion: str(args, 'recipe-version')! } : {}),
+        }),
       parameters,
       collision: 'new-run',
     });
@@ -415,6 +452,11 @@ export const inferCommand: CommandDef = {
     });
   },
 };
+
+/** The modality a task declares, when the caller used --target instead. */
+function inferModalityOfTask(taskId: string): string | null {
+  return getTask(taskId)?.modalityIds[0] ?? null;
+}
 
 function resolveAbs(p: string): string {
   return resolve(p);

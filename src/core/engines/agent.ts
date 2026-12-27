@@ -1,4 +1,5 @@
-import { join, basename, extname } from 'node:path';
+import { join, basename, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runtimeVersion, file as readFileAt, write as writeFile, which as whichBin } from '../runtime-compat.ts';
 import type { Adapter, ExecuteContext, PrepareResult } from './adapter.ts';
 import { registerAdapter } from './adapter.ts';
@@ -29,6 +30,35 @@ import { LaimaError } from '../../contracts/errors.ts';
 
 const AGENT_TIMEOUT_MS = 30 * 60 * 1000;
 
+/**
+ * Finds the skill for a modality pair, if one is shipped.
+ *
+ * A skill tells the agent what a GOOD artifact for that pair looks like —
+ * "return only the transformed text", "nulls for fields the document does
+ * not state". Without it an agent reliably wraps the answer in "Here is the
+ * summary:", which a pipeline then writes to disk as part of the artifact.
+ *
+ * A missing skill is NOT an error: the pair simply runs unguided. Refusing
+ * would make adding a modality pair require writing a skill first.
+ */
+async function resolveSkill(modalityId: string | undefined): Promise<string | null> {
+  if (!modalityId) return null;
+  const here = dirname(fileURLToPath(import.meta.url));
+  // src/core/engines -> repo root, and the bundled layout keeps skills/ beside
+  // the package root too.
+  for (const root of [join(here, '../../..'), join(here, '../..'), process.cwd()]) {
+    const candidate = join(root, 'skills', modalityId, 'SKILL.md');
+    if (await readFileAt(candidate).exists()) return candidate;
+  }
+  return null;
+}
+
+/** Strips the YAML front matter so the body can be prepended to a prompt. */
+function skillBody(text: string): string {
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
+  return (m ? text.slice(m[0].length) : text).trim();
+}
+
 /** Tools Claude Code must not use when it is acting as a text transformer. */
 const CLAUDE_DISALLOWED = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch';
 
@@ -38,7 +68,14 @@ interface AgentSpec {
   title: string;
   versionArgs: string[];
   /** Fixed, adapter-chosen argv. `out` is an absolute path inside staging. */
-  argv(bin: string, out: string, model: string | null): string[];
+  argv(bin: string, out: string, model: string | null, skill: string | null): string[];
+  /**
+   * True when the agent can load a skill from a FILE. Claude Code can
+   * (`--append-system-prompt-file`); Codex has no equivalent flag, so its
+   * skill is prepended to the prompt text instead. [Documented: claude
+   * --help lists the flag; codex exec does not.]
+   */
+  acceptsSkillFile: boolean;
   /** Some agents write the answer themselves; others answer on stdout. */
   writesOutputItself: boolean;
 }
@@ -48,14 +85,16 @@ const CLAUDE: AgentSpec = {
   binary: 'claude',
   title: 'Claude Code',
   versionArgs: ['--version'],
-  argv: (bin, _out, model) => [
+  argv: (bin, _out, model, skill) => [
     bin,
     '--print',
     '--output-format', 'text',
     '--disallowed-tools', CLAUDE_DISALLOWED,
+    ...(skill ? ['--append-system-prompt-file', skill] : []),
     ...(model ? ['--model', model] : []),
   ],
   writesOutputItself: false,
+  acceptsSkillFile: true,
 };
 
 const CODEX: AgentSpec = {
@@ -63,7 +102,7 @@ const CODEX: AgentSpec = {
   binary: 'codex',
   title: 'Codex',
   versionArgs: ['--version'],
-  argv: (bin, out, model) => [
+  argv: (bin, out, model, _skill) => [
     bin, 'exec',
     '--sandbox', 'read-only',
     '--skip-git-repo-check',
@@ -73,6 +112,7 @@ const CODEX: AgentSpec = {
     '-',                       // read the prompt from stdin
   ],
   writesOutputItself: true,
+  acceptsSkillFile: false,
 };
 
 function makeAgentAdapter(spec: AgentSpec): Adapter {
@@ -123,6 +163,11 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
         || (typeof ctx.parameters.instructions === 'string' ? ctx.parameters.instructions.trim() : '')
         || 'Rewrite the document below. Reply with the result only.';
 
+      const skillPath = await resolveSkill(ctx.recipe.modalityId);
+      if (skillPath) {
+        ctx.events.emit('log', { level: 'info', message: `skill: ${ctx.recipe.modalityId}` });
+      }
+
       ctx.events.emit('inference.started', { recipeId: ctx.recipe.id, files: ctx.files.length, engine: spec.id });
       ctx.events.emit('log', {
         level: 'warn',
@@ -143,10 +188,16 @@ function makeAgentAdapter(spec: AgentSpec): Adapter {
         for (const file of group.files) {
           documents.push(`<document path="${file.relativePath}">\n${await readFileAt(file.absolutePath).text()}\n</document>`);
         }
-        const prompt = `${instructions}\n\n${documents.join('\n\n')}`;
+        // Codex has no flag for a skill file, so its skill rides in the
+        // prompt. Claude gets the file, which keeps the instruction and the
+        // document separable in its context.
+        const preamble = skillPath && !spec.acceptsSkillFile
+          ? `${skillBody(await readFileAt(skillPath).text())}\n\n---\n\n`
+          : '';
+        const prompt = `${preamble}${instructions}\n\n${documents.join('\n\n')}`;
 
         const result = await runProcess({
-          argv: spec.argv(bin, out, model),
+          argv: spec.argv(bin, out, model, spec.acceptsSkillFile ? skillPath : null),
           cwd: ctx.stagingDir,
           stdin: prompt,
           signal: ctx.signal,

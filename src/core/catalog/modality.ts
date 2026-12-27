@@ -66,6 +66,34 @@ export function normaliseModality(input: { modality?: string; from?: string; to?
   return null;
 }
 
+/**
+ * The recipe that runs a modality pair on a given agent engine.
+ *
+ * Returns null when that agent has no recipe for the pair, so the caller can
+ * say "claude cannot do image-to-mask" rather than silently falling back to a
+ * local model the user did not ask for — a silent fallback would bill nothing
+ * and produce a different kind of answer, which is the worst of both.
+ */
+export function agentRecipeFor(modalityId: string, engineId: string, mode?: string): string | null {
+  for (const task of tasksForModality(modalityId, mode)) {
+    const hit = listRecipes({ taskId: task.id, engineId })
+      .find((r) => !mode || r.modes.includes(mode as never));
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+/** Modality pairs a given agent engine can run at all. */
+export function agentModalities(engineId: string): string[] {
+  const out = new Set<string>();
+  for (const task of listTasks()) {
+    if (listRecipes({ taskId: task.id, engineId }).length > 0) {
+      for (const m of task.modalityIds) out.add(m);
+    }
+  }
+  return [...out].sort();
+}
+
 export function resolveModalityTask(modalityId: string, mode?: string): ModalityResolution {
   const known = knownModalities();
   if (!known.includes(modalityId)) {
