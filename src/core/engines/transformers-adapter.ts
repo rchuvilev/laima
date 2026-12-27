@@ -33,6 +33,10 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-upscale': 'swin2SR-classical-sr-x2-64',
   'transformers-js-segmentation': 'segformer-b0-ade',
   'transformers-js-text-generation': 'LaMini-Flan-T5-248M',
+  'transformers-js-code-generation': 'LaMini-Flan-T5-248M',
+  'transformers-js-code-analysis': 'LaMini-Flan-T5-248M',
+  'transformers-js-structured-extraction': 'LaMini-Flan-T5-248M',
+  'transformers-js-multimodal-qa': 'LaMini-Flan-T5-248M',
   'transformers-js-depth': 'depth-anything-small',
   'transformers-js-video-transcription': 'whisper-base',
   'transformers-js-image-classification': 'vit-base-patch16-224',
@@ -94,7 +98,11 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-tts': return runTts(ctx);
       case 'transformers-js-upscale': return runUpscale(ctx);
       case 'transformers-js-segmentation': return runSegmentation(ctx);
-      case 'transformers-js-text-generation': return runGenerate(ctx);
+      case 'transformers-js-text-generation':
+      case 'transformers-js-code-generation':
+      case 'transformers-js-code-analysis': return runGenerate(ctx);
+      case 'transformers-js-structured-extraction': return runExtractFields(ctx);
+      case 'transformers-js-multimodal-qa': return runMultimodalQa(ctx);
       case 'transformers-js-depth': return runDepth(ctx);
       case 'transformers-js-video-transcription': return runAsr(ctx);
       case 'transformers-js-image-classification': return runClassify(ctx);
@@ -233,6 +241,56 @@ async function runGenerate(ctx: ExecuteContext): Promise<void> {
     const out = await generateText(instruction, input, maxNewTokens);
     await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.generated.txt')), `${out}\n`);
   }
+}
+
+async function runExtractFields(ctx: ExecuteContext): Promise<void> {
+  const { generateText } = await import('./transformers-tasks.ts');
+  const instruction = (ctx.instructions ?? '').trim();
+  if (!instruction) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'field extraction needs a prompt naming the fields', {
+      hint: 'e.g. --prompt "Extract the invoice number and the total amount."',
+    });
+  }
+  for (const f of ctx.files) {
+    const text = await readFileAt(f.absolutePath).text();
+    const answer = await generateText(instruction, text, 128);
+    // The RAW model output is preserved alongside any parse. A small model
+    // often answers in prose, and discarding that into an empty object would
+    // turn a visible miss into a silent one.
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(answer); } catch { parsed = null; }
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.fields.json')),
+      JSON.stringify({ source: f.relativePath, prompt: instruction, answer, parsed }, null, 2));
+  }
+}
+
+/**
+ * Mixed inputs answered as text: caption the images, transcribe the audio,
+ * then answer the prompt over everything. A composition of recipes that
+ * already work, not a single multimodal model.
+ */
+async function runMultimodalQa(ctx: ExecuteContext): Promise<void> {
+  const { generateText, captionImage, transcribe } = await import('./transformers-tasks.ts');
+  const question = (ctx.instructions ?? '').trim();
+  if (!question) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'multimodal QA needs a question in the prompt');
+  }
+  const parts: { path: string; modality: string; text: string }[] = [];
+  for (const f of [...ctx.files, ...(ctx.contextFiles ?? [])]) {
+    if (f.modality === 'image') {
+      parts.push({ path: f.relativePath, modality: 'image', text: await captionImage(f.absolutePath) });
+    } else if (f.modality === 'audio' || f.modality === 'video') {
+      parts.push({ path: f.relativePath, modality: f.modality, text: (await transcribe(f.absolutePath)).text });
+    } else {
+      parts.push({ path: f.relativePath, modality: 'text', text: await readFileAt(f.absolutePath).text() });
+    }
+  }
+  const corpus = parts.map((p) => `[${p.modality}: ${p.path}] ${p.text}`).join('\n');
+  const answer = await generateText(question, corpus, 128);
+  await writeOut(join(ctx.stagingDir, 'answer.json'),
+    JSON.stringify({ question, sources: parts, answer }, null, 2));
+  await writeOut(join(ctx.stagingDir, 'answer.md'),
+    `# ${question}\n\n${answer}\n\n## Sources\n\n${parts.map((p) => `- **${p.path}** (${p.modality}): ${p.text.slice(0, 200)}`).join('\n')}\n`);
 }
 
 /** Embeds every input file and writes one vector record per file. */

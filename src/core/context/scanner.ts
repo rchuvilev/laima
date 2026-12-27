@@ -131,7 +131,13 @@ export async function scanContext(root: string, opts: ScanOptions = {}): Promise
       }
 
       const detected = await detectType(abs);
-      if (opts.modality && opts.modality !== 'auto' && detected.modality !== opts.modality) {
+      // 'mixed' is the modality of a HETEROGENEOUS set, so it accepts every
+      // file rather than matching a file whose own modality is "mixed" —
+      // nothing detects as that, so a literal comparison selected zero files
+      // and reported "no input files selected" for a task defined by taking
+      // several types at once.
+      if (opts.modality && opts.modality !== 'auto' && opts.modality !== 'mixed'
+        && detected.modality !== opts.modality) {
         skipped.push({
           relativePath: rel,
           reason: 'modality-mismatch',
