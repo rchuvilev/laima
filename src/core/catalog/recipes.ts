@@ -522,6 +522,22 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 1024 ** 3, minDiskBytes: 64 * MIB,
   },
   {
+    id: 'transformers-js-upscale', title: 'Image super-resolution (Swin2SR x2, ONNX)',
+    taskId: 'upscale', modalityId: 'image-to-image',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'swin2SR-classical-sr-x2-64',
+    license: 'Apache-2.0 (runtime); weights Apache-2.0',
+    notes: 'Replaces realesrgan-ncnn, which has no binary here. MEASURED: 128x128 -> 256x256 in 730 s on CPU/WASM — Swin2SR is attention-based and this is SLOW; maxInputEdge caps the input so a large image does not exhaust WASM memory instead of finishing.',
+    minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 64 * MIB,
+    parameters: {
+      type: 'object',
+      properties: {
+        maxInputEdge: { type: 'integer', title: 'Longest input edge before downscaling', default: 256, minimum: 32, maximum: 1024 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'transformers-js-tts', title: 'Text to speech (MMS-TTS, ONNX)',
     taskId: 'text-to-speech', modalityId: 'text-to-audio',
     engineId: 'transformers-js', engineVersion: 'candidate',

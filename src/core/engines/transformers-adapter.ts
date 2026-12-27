@@ -30,6 +30,7 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-captioning': 'vit-gpt2-image-captioning',
   'transformers-js-detection': 'detr-resnet-50',
   'transformers-js-tts': 'mms-tts-eng',
+  'transformers-js-upscale': 'swin2SR-classical-sr-x2-64',
 };
 
 export const transformersAdapter: Adapter = {
@@ -84,6 +85,7 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-captioning': return runCaptioning(ctx);
       case 'transformers-js-detection': return runDetection(ctx);
       case 'transformers-js-tts': return runTts(ctx);
+      case 'transformers-js-upscale': return runUpscale(ctx);
       default:
         throw new LaimaError('E_UNAVAILABLE',
           `recipe "${ctx.recipe.id}" has no implementation in the transformers-js adapter`);
@@ -136,6 +138,16 @@ async function runTts(ctx: ExecuteContext): Promise<void> {
     const speech = await synthesise(text);
     await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.wav')),
       encodeWav(speech.samples, speech.sampleRate).buffer as ArrayBuffer);
+  }
+}
+
+async function runUpscale(ctx: ExecuteContext): Promise<void> {
+  const { upscaleImage, writePng } = await import('./transformers-tasks.ts');
+  const maxEdge = clampInt(ctx.parameters.maxInputEdge, 32, 1024, 256);
+  for (const f of ctx.files) {
+    const r = await upscaleImage(f.absolutePath, maxEdge);
+    await writePng(r.data, r.width, r.height,
+      join(ctx.stagingDir, outName(f.relativePath, '.upscaled.png')));
   }
 }
 

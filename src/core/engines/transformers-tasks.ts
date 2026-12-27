@@ -257,6 +257,83 @@ export async function detectObjects(path: string, threshold = 0.5): Promise<Dete
   }));
 }
 
+/**
+ * Image super-resolution (replaces realesrgan-ncnn, which has no binary here).
+ *
+ * Swin2SR is attention-based and memory-hungry: a full-size image can exhaust
+ * WASM memory, so the input is capped and the model's own 2x factor is
+ * reported rather than assumed.
+ */
+export async function upscaleImage(path: string, maxInputEdge = 256): Promise<{
+  data: Uint8ClampedArray; width: number; height: number; scale: number;
+}> {
+  const pipe = await pipelineFor('image-to-image', 'swin2SR-classical-sr-x2-64', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown) => Promise<{ data: Uint8ClampedArray; width: number; height: number }>;
+
+  const original = await imageSize(path);
+  const longest = Math.max(original.width, original.height);
+  const factor = longest > maxInputEdge ? maxInputEdge / longest : 1;
+  const width = Math.max(1, Math.round(original.width * factor));
+  const height = Math.max(1, Math.round(original.height * factor));
+
+  const image = await loadImage(path, { width, height });
+  const out = await pipe(image);
+  return {
+    data: out.data,
+    width: out.width,
+    height: out.height,
+    // Reported from the ACTUAL output, not from the model name: a mismatch
+    // between "x2" in the id and what came back would otherwise go unnoticed.
+    scale: Number((out.width / width).toFixed(2)),
+  };
+}
+
+/** Writes raw RGB(A) pixels to a PNG using ffmpeg, so no image codec is needed. */
+export async function writePng(
+  data: Uint8ClampedArray, width: number, height: number, dest: string,
+): Promise<void> {
+  const channels = data.length / (width * height);
+  if (channels !== 3 && channels !== 4) {
+    throw new LaimaError('E_EXECUTION_FAILED',
+      `unexpected channel count ${channels} for ${width}x${height}`);
+  }
+  await writeProcessBytes([
+    'ffmpeg', '-v', 'error', '-y',
+    '-f', 'rawvideo', '-pix_fmt', channels === 4 ? 'rgba' : 'rgb24',
+    '-s', `${width}x${height}`, '-i', 'pipe:0', dest,
+  ], new Uint8Array(data.buffer, data.byteOffset, data.length));
+}
+
+/** Runs a command feeding bytes to stdin. Works on both Bun and Node. */
+async function writeProcessBytes(argv: string[], input: Uint8Array): Promise<void> {
+  const isBun = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+  if (isBun) {
+    const proc = (globalThis as unknown as {
+      Bun: { spawn(a: string[], o: Record<string, unknown>): {
+        stderr: ReadableStream; exited: Promise<number> };
+      };
+    }).Bun.spawn(argv, { stdin: new Response(input).body, stdout: 'ignore', stderr: 'pipe' });
+    const code = await proc.exited;
+    if (code !== 0) {
+      throw new LaimaError('E_EXECUTION_FAILED',
+        `ffmpeg failed writing image: ${(await new Response(proc.stderr).text()).slice(0, 200)}`);
+    }
+    return;
+  }
+  const { spawn } = await import('node:child_process');
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '';
+    child.stderr.on('data', (c: Buffer) => { err += c.toString(); });
+    child.on('error', reject);
+    child.on('close', (code: number | null) => code === 0 ? resolve()
+      : reject(new LaimaError('E_EXECUTION_FAILED', `ffmpeg failed writing image: ${err.slice(0, 200)}`)));
+    child.stdin.write(Buffer.from(input));
+    child.stdin.end();
+  });
+}
+
 export interface Speech { samples: Float32Array; sampleRate: number }
 
 export async function synthesise(text: string): Promise<Speech> {
