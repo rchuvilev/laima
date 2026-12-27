@@ -53,6 +53,15 @@ describe('npm package', () => {
     expect(files).not.toContain('src/cli');
   });
 
+  test('skills/ is shipped — an agent without them answers worse, silently', async () => {
+    // 🔴 They were NOT shipped: `npm pack --dry-run` listed 0 skill files
+    // while every agent recipe's notes pointed at one. Nothing fails when a
+    // skill is missing; the artifact is just worse, which is the hardest
+    // kind of defect to notice from the outside.
+    const pkg = await manifest();
+    expect(pkg.files as string[]).toContain('skills/');
+  });
+
   test('the GUI assets the ui command checks for are in `files`', async () => {
     const pkg = await manifest();
     const files = pkg.files as string[];

@@ -43,10 +43,18 @@ const AGENT_TIMEOUT_MS = 30 * 60 * 1000;
  */
 async function resolveSkill(modalityId: string | undefined): Promise<string | null> {
   if (!modalityId) return null;
+  // 🔴 WALK UP, do not count directories. From source the module sits at
+  // src/core/engines/ (three levels down); in the published package the
+  // bundle is dist/cli.mjs (one level). A fixed '../../..' resolved
+  // correctly from a checkout and missed by one level from an npm install —
+  // the skills shipped, the CLI silently found none, and an unguided agent
+  // just answers slightly worse.
   const here = dirname(fileURLToPath(import.meta.url));
-  // src/core/engines -> repo root, and the bundled layout keeps skills/ beside
-  // the package root too.
-  for (const root of [join(here, '../../..'), join(here, '../..'), process.cwd()]) {
+  const roots: string[] = [];
+  let dir = here;
+  for (let i = 0; i < 6; i++) { roots.push(dir); dir = dirname(dir); }
+  roots.push(process.cwd());
+  for (const root of roots) {
     const candidate = join(root, 'skills', modalityId, 'SKILL.md');
     if (await readFileAt(candidate).exists()) return candidate;
   }

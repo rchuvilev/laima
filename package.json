@@ -55,6 +55,7 @@
   "files": [
     "bin/",
     "dist/",
+    "skills/",
     "ui/index.html",
     "ui/styles.css",
     "ui/js/app.js",
@@ -65,7 +66,8 @@
     "docs/STATUS.md",
     "README.md",
     "LICENSE",
-    "scripts/e2e-modalities.sh"
+    "scripts/e2e-modalities.sh",
+    "scripts/fetch-model.sh"
   ],
   "optionalDependencies": {
     "@neutralinojs/neu": "^11.8.0"
