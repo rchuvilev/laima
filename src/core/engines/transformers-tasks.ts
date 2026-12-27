@@ -377,6 +377,33 @@ export async function generateText(
   return (out[0]?.generated_text ?? '').trim();
 }
 
+/**
+ * Text to image via a diffusion pipeline.
+ *
+ * Deliberately a thin wrapper: transformers.js owns the scheduler and the
+ * UNet loop. Writing a DDPM sampler by hand (as ml-studio does) is a fine
+ * exercise but would mean reimplementing what the runtime already does
+ * correctly, and it is the UNet passes — not the schedule arithmetic — that
+ * dominate the cost.
+ */
+export async function textToImage(
+  prompt: string, opts: { steps: number; guidance: number; seed: number },
+): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const pipe = await pipelineFor('text-to-image', 'tiny-sd-onnx', [
+    'text_encoder/model.onnx', 'unet/model.onnx', 'vae_decoder/model.onnx',
+  ]) as (p: string, o: Record<string, unknown>) => Promise<{
+    images: { data: Uint8ClampedArray; width: number; height: number }[];
+  }>;
+  const out = await pipe(prompt, {
+    num_inference_steps: opts.steps,
+    guidance_scale: opts.guidance,
+    ...(opts.seed ? { seed: opts.seed } : {}),
+  });
+  const img = out.images[0];
+  if (!img) throw new LaimaError('E_OUTPUT_MISSING', 'the diffusion pipeline returned no image');
+  return img;
+}
+
 export interface Labelled { label: string; score: number }
 
 /** Image classification (image-to-json): ViT over ImageNet-1k. */

@@ -677,6 +677,30 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 512 * MIB, minDiskBytes: 16 * MIB,
   },
   {
+    /**
+     * Diffusion is the one pair where the target hardware changes the answer.
+     * On the phone these weights are unusable; on a desktop GPU they are
+     * ordinary. The recipe therefore ships with the requirement stated
+     * rather than being omitted or silently recommended.
+     */
+    id: 'transformers-js-text-to-image', title: 'Text to image (tiny Stable Diffusion, ONNX)',
+    taskId: 'text-to-image', modalityId: 'text-to-image',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'tiny-sd-onnx',
+    license: 'Apache-2.0 (runtime); weights CreativeML Open RAIL-M',
+    notes: 'NEEDS WEBGPU IN PRACTICE. Diffusion runs the UNet 20-50 times, and that UNet is 647 MB against the 21 MB of the upscaler that already takes 730 s per image on CPU/WASM — so on a CLI runtime (no navigator.gpu) expect hours per 512x512 image, not minutes. In a desktop or Apple Silicon browser with WebGPU it is practical. Check `laima system info` for the device that will actually be used. The GGUF alternative was considered and rejected: it needs sd.cpp, a native binary with no musl/aarch64 build, which is the dependency this engine exists to avoid.',
+    minMemoryBytes: 4 * 1024 ** 3, minDiskBytes: 2 * 1024 ** 3,
+    parameters: {
+      type: 'object',
+      properties: {
+        steps: { type: 'integer', title: 'Denoising steps', default: 20, minimum: 1, maximum: 100 },
+        guidance: { type: 'number', title: 'Classifier-free guidance scale', default: 7.5, minimum: 0, maximum: 20 },
+        seed: { type: 'integer', title: 'Seed, for a reproducible image', default: 0, minimum: 0 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'builtin-forecast-timeseries', title: 'Trend forecast and anomaly detection',
     taskId: 'forecasting', modalityId: 'timeseries-to-json',
     engineId: 'builtin', engineVersion: '1.0.0',

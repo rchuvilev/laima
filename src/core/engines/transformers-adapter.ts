@@ -38,6 +38,7 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-structured-extraction': 'LaMini-Flan-T5-248M',
   'transformers-js-multimodal-qa': 'LaMini-Flan-T5-248M',
   'transformers-js-depth': 'depth-anything-small',
+  'transformers-js-text-to-image': 'tiny-sd-onnx',
   'transformers-js-video-transcription': 'whisper-base',
   'transformers-js-image-classification': 'vit-base-patch16-224',
   'transformers-js-zero-shot-image': 'clip-vit-base-patch32',
@@ -104,6 +105,7 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-structured-extraction': return runExtractFields(ctx);
       case 'transformers-js-multimodal-qa': return runMultimodalQa(ctx);
       case 'transformers-js-depth': return runDepth(ctx);
+      case 'transformers-js-text-to-image': return runTextToImage(ctx);
       case 'transformers-js-video-transcription': return runAsr(ctx);
       case 'transformers-js-image-classification': return runClassify(ctx);
       case 'transformers-js-zero-shot-image': return runZeroShot(ctx);
@@ -291,6 +293,24 @@ async function runMultimodalQa(ctx: ExecuteContext): Promise<void> {
     JSON.stringify({ question, sources: parts, answer }, null, 2));
   await writeOut(join(ctx.stagingDir, 'answer.md'),
     `# ${question}\n\n${answer}\n\n## Sources\n\n${parts.map((p) => `- **${p.path}** (${p.modality}): ${p.text.slice(0, 200)}`).join('\n')}\n`);
+}
+
+async function runTextToImage(ctx: ExecuteContext): Promise<void> {
+  const { textToImage, writePng } = await import('./transformers-tasks.ts');
+  const prompt = (ctx.instructions ?? '').trim();
+  if (!prompt) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'text-to-image needs a prompt describing the image', {
+      hint: 'e.g. --prompt "a watercolour of a lighthouse at dusk"',
+    });
+  }
+  const steps = clampInt(ctx.parameters.steps, 1, 100, 20);
+  const guidance = clampFloat(ctx.parameters.guidance, 0, 20, 7.5);
+  const seed = clampInt(ctx.parameters.seed, 0, Number.MAX_SAFE_INTEGER, 0);
+
+  const img = await textToImage(prompt, { steps, guidance, seed });
+  await writePng(img.data, img.width, img.height, join(ctx.stagingDir, 'image.png'));
+  await writeOut(join(ctx.stagingDir, 'image.json'),
+    JSON.stringify({ prompt, steps, guidance, seed, width: img.width, height: img.height }, null, 2));
 }
 
 /** Embeds every input file and writes one vector record per file. */
