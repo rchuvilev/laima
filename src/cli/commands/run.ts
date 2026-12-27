@@ -132,8 +132,11 @@ export const runHistory: CommandDef = {
         run: r.id, step: r.stepId ?? '-', state: r.state,
         recipe: `${r.recipeId}@${r.recipeVersion}`,
         outputs: String(r.outputs.length),
+        // '-' when a run never finished. Showing 0 ms for an interrupted run
+        // would read as instant success.
+        took: r.durationMs === undefined ? '-' : fmtDuration(r.durationMs),
         error: r.error?.code ?? '',
-      })), ['run', 'step', 'state', 'recipe', 'outputs', 'error']),
+      })), ['run', 'step', 'state', 'recipe', 'outputs', 'took', 'error']),
     });
   },
 };
@@ -477,6 +480,14 @@ export const inferCommand: CommandDef = {
 /** The modality a task declares, when the caller used --target instead. */
 function inferModalityOfTask(taskId: string): string | null {
   return getTask(taskId)?.modalityIds[0] ?? null;
+}
+
+/** Human-readable duration: ms under a second, else seconds, else m:ss. */
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const m = Math.floor(ms / 60_000);
+  return `${m}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`;
 }
 
 function resolveAbs(p: string): string {

@@ -271,6 +271,12 @@ export interface Run {
   outputs: Artifact[];
   startedAt: string;
   finishedAt?: string;
+  /**
+   * Wall-clock milliseconds, computed from the timestamps rather than
+   * reported by the engine. Absent while a run is in flight — an unfinished
+   * run has no duration, and 0 would read as "instant".
+   */
+  durationMs?: number;
   error?: StructuredError;
 }
 

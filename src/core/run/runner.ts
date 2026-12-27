@@ -282,6 +282,10 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
         state: 'succeeded',
         outputs: published,
         finishedAt: new Date().toISOString(),
+        // Measured, not estimated: the recipe notes in this catalog quote
+        // timings a human took with a stopwatch, which is exactly the kind
+        // of number that goes stale without anyone noticing.
+        durationMs: Date.now() - Date.parse(run.startedAt),
       };
       await writeRun(layout, run);
       await writeManifest(outputDir, run);
@@ -296,6 +300,7 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
       ...run,
       state: cancelled ? 'cancelled' : 'failed',
       finishedAt: new Date().toISOString(),
+      durationMs: Date.now() - Date.parse(run.startedAt),
       error: laimaErr.toStructured(),
     };
     await writeRun(layout, run);

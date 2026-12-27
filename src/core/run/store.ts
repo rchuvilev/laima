@@ -57,6 +57,9 @@ export async function recoverInterruptedRuns(layout: ProjectLayout): Promise<Run
       ...run,
       state: 'failed',
       finishedAt: new Date().toISOString(),
+      // Derived here, in the one place a run is finalised, so no caller has
+      // to subtract ISO strings and none can disagree about the number.
+      durationMs: Date.now() - Date.parse(run.startedAt),
       error: {
         code: 'E_EXECUTION_FAILED',
         message: 'run was interrupted (the process exited before reaching a terminal state)',

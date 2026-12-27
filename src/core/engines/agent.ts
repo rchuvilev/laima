@@ -60,6 +60,15 @@ function skillBody(text: string): string {
 }
 
 /** Tools Claude Code must not use when it is acting as a text transformer. */
+/**
+ * Tools Claude Code must not use when it is acting as a text transformer.
+ *
+ * 🔴 `Read` is deliberately ABSENT from this list. It is what makes
+ * `@/path/to/file` work in a prompt, and that is the only way an agent can
+ * reach a local image, PDF or audio file — `--file` wants a server-side
+ * file_id, not a path. Writing, shelling out and network access stay blocked,
+ * so the agent can look at the inputs laima selected and nothing else.
+ */
 const CLAUDE_DISALLOWED = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch';
 
 interface AgentSpec {
