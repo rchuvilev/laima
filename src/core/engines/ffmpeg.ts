@@ -48,6 +48,25 @@ export const ffmpegAdapter: Adapter = {
     }
     await ensureDir(ctx.stagingDir);
 
+    // audio-to-audio: ffmpeg's own filters, no model involved. afftdn is a
+    // real spectral denoiser, so this is a genuine enhancement rather than a
+    // placeholder that copies the file.
+    if (ctx.recipe.id === 'ffmpeg-audio-denoise') {
+      for (const f of ctx.files) {
+        const out = join(ctx.stagingDir, `${basename(f.relativePath, extname(f.relativePath))}.denoised.wav`);
+        const res = await runProcess({
+          argv: [ffmpeg, '-nostdin', '-v', 'error', '-y', '-i', f.absolutePath,
+            '-af', 'afftdn=nf=-25,highpass=f=80,lowpass=f=7500', out],
+          timeoutMs: 600_000, signal: ctx.signal,
+        });
+        if (res.code !== 0) {
+          throw new LaimaError('E_EXECUTION_FAILED',
+            `ffmpeg exited ${res.code} on ${f.relativePath}`, { hint: res.stderr.slice(0, 400) });
+        }
+      }
+      return;
+    }
+
     const sampleRate = clampInt(ctx.parameters.sampleRate, 8000, 192000, 16000);
     const channels = clampInt(ctx.parameters.channels, 1, 2, 1);
 

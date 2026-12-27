@@ -613,6 +613,14 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 512 * MIB,
   },
   {
+    id: 'ffmpeg-audio-denoise', title: 'Audio denoise (ffmpeg afftdn)',
+    taskId: 'speech-denoise', modalityId: 'audio-to-audio',
+    engineId: 'ffmpeg', engineVersion: '>=6',
+    license: 'LGPL/GPL depending on the ffmpeg build',
+    notes: 'audio-to-audio had NO recipe. afftdn is a real spectral denoiser plus a speech band-pass — no model, no download, and it runs at file speed rather than in minutes.',
+    minMemoryBytes: 256 * MIB, minDiskBytes: 16 * MIB,
+  },
+  {
     id: 'transformers-js-segmentation', title: 'Semantic segmentation (SegFormer, ADE20k)',
     taskId: 'segmentation', modalityId: 'image-to-mask',
     engineId: 'transformers-js', engineVersion: 'candidate',
