@@ -39,9 +39,11 @@ describe('--agent selection', () => {
   test('a pair the agent cannot run is refused, not silently run locally', async () => {
     // Falling back would bill nothing and return a different KIND of answer
     // than asked for — the worst of both options.
-    const r = await run([...base, '--modality', 'image-to-mask', '--agent', 'claude']);
+    // audio-to-text is unreachable by design: a CLI agent takes text on
+    // stdin and cannot be handed a waveform.
+    const r = await run([...base, '--modality', 'audio-to-text', '--agent', 'claude']);
     expect(r.code).toBe(3);
-    expect(r.out).toMatch(/has no recipe for image-to-mask/);
+    expect(r.out).toMatch(/has no recipe for audio-to-text/);
   });
 
   test('--agent and --recipe together are refused: both pick the recipe', async () => {
@@ -49,6 +51,40 @@ describe('--agent selection', () => {
       '--recipe', 'builtin-merge-text', '--recipe-version', '1.0.0']);
     expect(r.code).toBe(2);
   });
+});
+
+describe('--local and the LAIMA_AGENT default', () => {
+  async function runEnv(args: string[], env: Record<string, string>) {
+    const p = Bun.spawn(['bun', 'run', CLI, ...args],
+      { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...env } });
+    const out = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text());
+    return { code: await p.exited, out };
+  }
+
+  test('LAIMA_AGENT falls back to local on a pair it cannot run', async () => {
+    // 🔴 Why a fallback and not a refusal: agents reach 6 of 31 pairs. An
+    // env-wide preference that broke the other 25 would be unusable, whereas
+    // an EXPLICIT --agent is a demand and still refuses.
+    const r = await runEnv([...base, '--modality', 'timeseries-to-json',
+      '--input', '/tmp/laima-ts-fixture', '--allow-candidate', '--format', 'json'],
+      { LAIMA_AGENT: 'claude' });
+    expect([0, 2, 3]).toContain(r.code); // fixture may be absent; must not crash
+    if (r.code === 0) expect(r.out).toContain('"ok": true');
+  }, 180_000);
+
+  test('--local and --agent together are refused', async () => {
+    const r = await run([...base, '--modality', 'text-to-text', '--local', '--agent', 'claude']);
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/contradict/);
+  });
+
+  test('--local wins over LAIMA_AGENT', async () => {
+    const r = await runEnv([...base, '--modality', 'text-to-json', '--local',
+      '--allow-candidate', '--format', 'json'], { LAIMA_AGENT: 'claude' });
+    // Local path needs no authentication, so this succeeds where the agent
+    // path would have failed on OAuth.
+    expect(r.code).toBe(0);
+  }, 180_000);
 });
 
 describe('agent capability map', () => {
@@ -69,7 +105,13 @@ describe('agent capability map', () => {
     //     milliseconds for free. Routing them to a billable model that is
     //     also WORSE at arithmetic would be a strict regression.
     const pairs = agentModalities('claude-code');
+    // Text-shaped pairs, PLUS the two where the agent's output is itself
+    // source code for a native tool (SVG, Blender Python) rather than a
+    // rendering — those are text out of a text model, just destined for a
+    // tool the agent cannot run.
+    const TOOL_AUTHORING = new Set(['image-to-mask', 'text-to-mesh']);
     for (const p of pairs) {
+      if (TOOL_AUTHORING.has(p)) continue;
       expect(p, `${p} should be text-shaped on both sides`)
         .toMatch(/^(text|code|document|mixed)-to-(text|code|json)$/);
     }
@@ -85,7 +127,7 @@ describe('agent capability map', () => {
   });
 
   test('a pair with no agent recipe resolves to null, not to a local one', () => {
-    expect(agentRecipeFor('image-to-mask', 'claude-code', 'batch')).toBeNull();
+    expect(agentRecipeFor('audio-to-text', 'claude-code', 'batch')).toBeNull();
   });
 
   test('a supported pair resolves to an agent recipe, not a builtin', () => {

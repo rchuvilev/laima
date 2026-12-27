@@ -266,6 +266,7 @@ export const inferCommand: CommandDef = {
     from: { type: 'string', describe: 'Source modality (with --to)', placeholder: 'modality' },
     to: { type: 'string', describe: 'Target modality (with --from)', placeholder: 'modality' },
     agent: { type: 'string', describe: 'Run through a coding agent: claude | codex', placeholder: 'name' },
+    local: { type: 'boolean', describe: 'Force the local model, ignoring LAIMA_AGENT', default: false },
     prompt: { type: 'string', describe: 'Instructions passed to the recipe', placeholder: 'text' },
     'prompt-file': { type: 'string', describe: 'Read the prompt from a file', placeholder: 'path' },
     context: { type: 'string[]', describe: 'Reference directory: read, never transformed', placeholder: 'dir' },
@@ -317,7 +318,18 @@ export const inferCommand: CommandDef = {
     // ---- agent selection -------------------------------------------------
     // An empty --agent is treated as absent, so `--agent ""` from a script
     // with an unset variable runs locally instead of failing.
-    const agentArg = (str(args, 'agent') ?? '').trim();
+    // --local always wins. LAIMA_AGENT lets a user who WANTS agent-by-default
+    // opt in once, without that choice being imposed on anyone else:
+    // agents cover 6 of 31 pairs, cost real money per call, and need an
+    // authenticated account — a built-in default with those properties
+    // would break 25 pairs and bill people who never asked.
+    const forcedLocal = bool(args, 'local');
+    const agentArg = forcedLocal ? '' : ((str(args, 'agent') ?? process.env.LAIMA_AGENT ?? '').trim());
+    if (forcedLocal && str(args, 'agent')) {
+      throw new LaimaError('E_INVALID_ARGUMENT', '--local and --agent contradict each other', {
+        hint: 'Drop one. --local is for overriding LAIMA_AGENT on a single run.',
+      });
+    }
     const AGENT_ENGINES: Record<string, string> = { claude: 'claude-code', codex: 'codex' };
     if (agentArg && !AGENT_ENGINES[agentArg]) {
       throw new LaimaError('E_INVALID_ARGUMENT', `unknown agent "${agentArg}"`, {
@@ -340,13 +352,22 @@ export const inferCommand: CommandDef = {
       const pair = modalityArg ?? inferModalityOfTask(taskId);
       agentRecipe = pair ? agentRecipeFor(pair, engineId, str(args, 'mode') ?? 'batch') : null;
       if (!agentRecipe) {
-        throw new LaimaError('E_UNAVAILABLE',
-          `${agentArg} has no recipe for ${pair ?? taskId}`, {
-            hint: `Pairs ${agentArg} can run: ${agentModalities(engineId).join(', ') || 'none'}.`,
-            details: { agent: agentArg, modality: pair ?? null, taskId },
-          });
+        // An EXPLICIT --agent is a demand: refuse, because silently running
+        // a different kind of model is not what was asked for. An
+        // env-provided default is a PREFERENCE: fall back to local, since
+        // agents reach 6 of 31 pairs and a preference must not break the
+        // other 25. The distinction is announced either way.
+        if (str(args, 'agent')) {
+          throw new LaimaError('E_UNAVAILABLE',
+            `${agentArg} has no recipe for ${pair ?? taskId}`, {
+              hint: `Pairs ${agentArg} can run: ${agentModalities(engineId).join(', ') || 'none'}. Use --local to run this pair locally.`,
+              details: { agent: agentArg, modality: pair ?? null, taskId },
+            });
+        }
+        ctx.out.diag(`LAIMA_AGENT=${agentArg} does not cover ${pair ?? taskId}; running locally`);
+      } else {
+        ctx.out.diag(`agent ${agentArg}: recipe ${agentRecipe}`);
       }
-      ctx.out.diag(`agent ${agentArg}: recipe ${agentRecipe}`);
     }
 
     // ---- prompt -----------------------------------------------------------
