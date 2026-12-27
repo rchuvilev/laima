@@ -181,10 +181,14 @@ export async function loadTransformers(): Promise<TransformersLib> {
   env.backends.onnx ??= {};
   env.backends.onnx.wasm ??= {};
 
-  // WORKAROUND 2: numThreads=1 is mandatory. ORT creates its worker through a
-  // blob: URL, which Bun and Node do not load ('no available backend found
-  // ... protocol blob:'). In a BROWSER it is the opposite.
-  env.backends.onnx.wasm.numThreads = 1;
+  // Threading is decided by the ENVIRONMENT, not hardcoded.
+  //
+  // 🔴 MEASURED on Bun 1.4 / Node 22: numThreads > 1 crashes inside
+  // worker_threads, because ORT creates its worker from a `blob:` URL and
+  // neither runtime loads that scheme. In a BROWSER blob: works and threads
+  // are the single biggest speed-up available, so the ceiling is raised
+  // there instead of being pinned to 1 for everyone.
+  env.backends.onnx.wasm.numThreads = resolveThreads();
   env.backends.onnx.wasm.proxy = false;
 
   // WORKAROUND 3: wasmPaths MUST be a file:// URL. Given a plain path the
@@ -198,6 +202,51 @@ export async function loadTransformers(): Promise<TransformersLib> {
 
   cached = lib;
   return lib;
+}
+
+/**
+ * How many WASM threads to ask for.
+ *
+ * `LAIMA_THREADS` overrides everything, because a user on a 16-core desktop
+ * knows more than this heuristic does. Otherwise: 1 under Bun/Node (the
+ * blob: worker limitation above), and up to 4 in a browser, where threads
+ * work and the cost of getting it wrong is a slower page rather than a crash.
+ */
+export function resolveThreads(): number {
+  const override = Number(process.env.LAIMA_THREADS ?? '');
+  if (Number.isFinite(override) && override >= 1) return Math.trunc(override);
+  if (!isBrowser()) return 1;
+  const cores = (globalThis as { navigator?: { hardwareConcurrency?: number } })
+    .navigator?.hardwareConcurrency ?? 4;
+  return Math.max(1, Math.min(4, cores - 1));
+}
+
+/** True in a real browser, where blob: workers and WebGPU exist. */
+export function isBrowser(): boolean {
+  return typeof (globalThis as { window?: unknown }).window !== 'undefined'
+    && typeof (globalThis as { document?: unknown }).document !== 'undefined';
+}
+
+/**
+ * The execution device to request from transformers.js.
+ *
+ * MEASURED: `navigator.gpu` is undefined under both Bun 1.4 and Node 22, so
+ * asking for 'webgpu' there fails at pipeline construction rather than
+ * falling back. It is requested ONLY when the API actually exists — which on
+ * a desktop browser (including Apple Silicon) it does, and where it is worth
+ * an order of magnitude on the heavier vision models.
+ */
+export function resolveDevice(): 'webgpu' | 'wasm' {
+  const forced = (process.env.LAIMA_DEVICE ?? '').trim().toLowerCase();
+  if (forced === 'wasm') return 'wasm';
+  const hasGpu = typeof (globalThis as { navigator?: { gpu?: unknown } }).navigator?.gpu !== 'undefined';
+  if (forced === 'webgpu') {
+    if (!hasGpu) {
+      throw new Error('LAIMA_DEVICE=webgpu but navigator.gpu is unavailable in this runtime');
+    }
+    return 'webgpu';
+  }
+  return hasGpu ? 'webgpu' : 'wasm';
 }
 
 /** Where the patched bundles and the wasm were laid out. */

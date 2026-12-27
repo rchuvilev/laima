@@ -53,9 +53,32 @@ export async function buildSystemProfile(): Promise<SystemProfile> {
     availableMemoryBytes: available,
     gpus,
     diskFreeBytes: diskFree,
-    runtimes: { bun: runtimeVersion(), kernel: release() },
+    // `inference` reports what the ONNX engine will ACTUALLY use here. The
+    // gap between wasm/1-thread and webgpu is an order of magnitude on the
+    // vision models, so a user comparing timings has to know which one they
+    // measured. It is a string because runtimes is Record<string,string>.
+    runtimes: {
+      bun: runtimeVersion(),
+      kernel: release(),
+      inference: inferenceCapability(),
+    },
     unknown,
   };
+}
+
+/** Device and thread count the transformers-js engine resolves to here. */
+function inferenceCapability(): string {
+  const hasGpu = typeof (globalThis as { navigator?: { gpu?: unknown } }).navigator?.gpu !== 'undefined';
+  const browser = typeof (globalThis as { window?: unknown }).window !== 'undefined';
+  const override = Number(process.env.LAIMA_THREADS ?? '');
+  const threads = Number.isFinite(override) && override >= 1 ? Math.trunc(override) : (browser ? 4 : 1);
+  const device = hasGpu ? 'webgpu' : 'wasm';
+  const why = hasGpu
+    ? 'WebGPU available'
+    : browser
+      ? 'no WebGPU in this browser'
+      : 'CLI runtimes expose no navigator.gpu, and ORT WASM threads need blob: workers Bun/Node cannot load — set LAIMA_THREADS to override';
+  return `${device}, ${threads} thread(s) — ${why}`;
 }
 
 function safeNumber(v: number): number | null {

@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { loadTransformers, serveModelFiles, modelDir, type TransformersLib } from './transformers.ts';
+import { loadTransformers, serveModelFiles, modelDir, resolveDevice, type TransformersLib } from './transformers.ts';
 import { runProcess } from '../process/spawn.ts';
 import { file as readFileAt } from '../runtime-compat.ts';
 import { LaimaError } from '../../contracts/errors.ts';
@@ -41,7 +41,11 @@ async function pipelineFor(
 
   const lib = await loadTransformers();
   serveModelFiles(lib, `${model}/`, fileMap(model, [...COMMON_JSON, ...onnx]));
-  const pipe = await lib.pipeline(task, model, { dtype: 'q8', ...opts });
+  // device is resolved per environment: webgpu in a browser that has it,
+  // wasm everywhere else. Requesting webgpu where navigator.gpu is absent
+  // fails at construction instead of falling back, so it is never guessed.
+  const device = resolveDevice();
+  const pipe = await lib.pipeline(task, model, { dtype: 'q8', device, ...opts });
   cache.set(key, pipe);
   return pipe;
 }
