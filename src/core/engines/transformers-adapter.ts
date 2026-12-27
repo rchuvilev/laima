@@ -39,6 +39,8 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-multimodal-qa': 'LaMini-Flan-T5-248M',
   'transformers-js-depth': 'depth-anything-small',
   'transformers-js-text-to-image': 'tiny-sd-onnx',
+  'transformers-js-audio-classification': 'ast-audioset',
+  'transformers-js-music': 'musicgen-small',
   'transformers-js-video-transcription': 'whisper-base',
   'transformers-js-image-classification': 'vit-base-patch16-224',
   'transformers-js-zero-shot-image': 'clip-vit-base-patch32',
@@ -106,6 +108,8 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-multimodal-qa': return runMultimodalQa(ctx);
       case 'transformers-js-depth': return runDepth(ctx);
       case 'transformers-js-text-to-image': return runTextToImage(ctx);
+      case 'transformers-js-audio-classification': return runAudioClassify(ctx);
+      case 'transformers-js-music': return runMusic(ctx);
       case 'transformers-js-video-transcription': return runAsr(ctx);
       case 'transformers-js-image-classification': return runClassify(ctx);
       case 'transformers-js-zero-shot-image': return runZeroShot(ctx);
@@ -311,6 +315,31 @@ async function runTextToImage(ctx: ExecuteContext): Promise<void> {
   await writePng(img.data, img.width, img.height, join(ctx.stagingDir, 'image.png'));
   await writeOut(join(ctx.stagingDir, 'image.json'),
     JSON.stringify({ prompt, steps, guidance, seed, width: img.width, height: img.height }, null, 2));
+}
+
+async function runAudioClassify(ctx: ExecuteContext): Promise<void> {
+  const { classifyAudio } = await import('./transformers-tasks.ts');
+  const topK = clampInt(ctx.parameters.topK, 1, 100, 5);
+  for (const f of ctx.files) {
+    const labels = await classifyAudio(f.absolutePath, topK);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.labels.json')),
+      JSON.stringify({ source: f.relativePath, labels }, null, 2));
+  }
+}
+
+async function runMusic(ctx: ExecuteContext): Promise<void> {
+  const { generateMusic, encodeWav } = await import('./transformers-tasks.ts');
+  const prompt = (ctx.instructions ?? '').trim();
+  if (!prompt) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'music generation needs a description', {
+      hint: 'e.g. --prompt "lo-fi piano with soft drums"',
+    });
+  }
+  const maxNewTokens = clampInt(ctx.parameters.maxNewTokens, 16, 1536, 256);
+  const guidance = clampFloat(ctx.parameters.guidance, 0, 10, 3);
+  const music = await generateMusic(prompt, { maxNewTokens, guidance });
+  await writeOut(join(ctx.stagingDir, 'music.wav'),
+    encodeWav(music.samples, music.sampleRate).buffer as ArrayBuffer);
 }
 
 /** Embeds every input file and writes one vector record per file. */

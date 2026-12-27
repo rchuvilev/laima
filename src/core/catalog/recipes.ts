@@ -701,6 +701,37 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     },
   },
   {
+    id: 'transformers-js-music', title: 'Text to music (MusicGen small, ONNX)',
+    taskId: 'text-to-music', modalityId: 'text-to-audio',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'musicgen-small',
+    license: 'Apache-2.0 (runtime); weights CC-BY-NC 4.0',
+    notes: 'text-to-music had NO recipe. MEASURED: 100 tokens -> 1.94 s of 32 kHz audio in 496 s on CPU/WASM, RMS 0.094 with 98.9% non-silent samples (checked, because an all-zero buffer also writes a valid WAV). Cost scales with DURATION, not prompt length: maxNewTokens is the control, ~256 tokens is about 5 s. Needs the direct MusicgenForConditionalGeneration class — the text-to-audio pipeline fails with "Missing the following inputs: input_ids".',
+    minMemoryBytes: 2 * 1024 ** 3, minDiskBytes: 768 * MIB,
+    parameters: {
+      type: 'object',
+      properties: {
+        maxNewTokens: { type: 'integer', title: 'Audio tokens (~50 per second)', default: 256, minimum: 16, maximum: 1536 },
+        guidance: { type: 'number', title: 'Guidance scale', default: 3, minimum: 0, maximum: 10 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: 'transformers-js-audio-classification', title: 'Audio classification (AST, AudioSet 527 classes)',
+    taskId: 'audio-classification', modalityId: 'audio-to-json',
+    engineId: 'transformers-js', engineVersion: 'candidate',
+    modelVariantId: 'ast-audioset',
+    license: 'Apache-2.0 (runtime); weights BSD-3-Clause',
+    notes: 'audio-to-json had NO recipe. MEASURED on espeak-synthesised speech: "Speech" 0.83 with "Speech synthesizer" 0.08 second — it identified both the content and that it was synthetic. 78 s. Speaker diarization remains unimplemented: pyannote-segmentation is available in ONNX but transformers.js 4.x has no pipeline for it.',
+    minMemoryBytes: 1024 ** 3, minDiskBytes: 128 * MIB,
+    parameters: {
+      type: 'object',
+      properties: { topK: { type: 'integer', title: 'Labels to return', default: 5, minimum: 1, maximum: 100 } },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'builtin-forecast-timeseries', title: 'Trend forecast and anomaly detection',
     taskId: 'forecasting', modalityId: 'timeseries-to-json',
     engineId: 'builtin', engineVersion: '1.0.0',

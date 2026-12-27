@@ -406,6 +406,32 @@ export async function textToImage(
 
 export interface Labelled { label: string; score: number }
 
+/** Audio classification (audio-to-json): AST over AudioSet's 527 classes. */
+export async function classifyAudio(path: string, topK = 5): Promise<Labelled[]> {
+  const pipe = await pipelineFor('audio-classification', 'ast-audioset', [
+    'onnx/model_quantized.onnx',
+  ]) as (a: Float32Array, o?: Record<string, unknown>) => Promise<Labelled[]>;
+  const audio = await decodeAudio(path);
+  const out = await pipe(audio, { top_k: topK });
+  return out.map((r) => ({ label: r.label, score: Number(r.score.toFixed(4)) }));
+}
+
+/**
+ * 🔴 Speaker diarization is NOT implemented, and the reason is recorded here
+ * so it is not rediscovered.
+ *
+ * pyannote-segmentation-3.0 is available in ONNX and tiny (1.5 MB), but
+ * transformers.js 4.x has no pipeline that runs it: the supported audio
+ * tasks are audio-classification, zero-shot-audio-classification and
+ * text-to-audio. Driving it would mean calling the session directly and
+ * writing the frame-to-turn post-processing by hand.
+ *
+ * That is doable, not free, and it is honest to leave speaker-diarization
+ * unclaimed rather than ship a wrapper that reports "one speaker" for every
+ * file. Audio classification covers the audio-to-json pair meanwhile.
+ */
+
+
 /** Image classification (image-to-json): ViT over ImageNet-1k. */
 export async function classifyImage(path: string, topK = 5): Promise<Labelled[]> {
   const pipe = await pipelineFor('image-classification', 'vit-base-patch16-224', [
@@ -497,6 +523,65 @@ export async function estimateDepth(path: string): Promise<{
   const image = await loadImage(path, { width: 518, height: 518 });
   const out = await pipe(image);
   return out.depth;
+}
+
+/**
+ * Music generation from a text description (text-to-audio / text-to-music).
+ *
+ * MusicGen is autoregressive over audio tokens, so cost scales with the
+ * requested DURATION, not with prompt length: `maxNewTokens` is the real
+ * control and 256 tokens is roughly 5 seconds at 32 kHz.
+ */
+export async function generateMusic(
+  prompt: string, opts: { maxNewTokens: number; guidance: number },
+): Promise<Speech> {
+  // 🔴 NOT via pipeline('text-to-audio'). That path routes MusicGen through
+  // the TTS pipeline, which calls the decoder without `input_ids` and fails
+  // with "Missing the following inputs: input_ids". MusicGen is a composite
+  // (text encoder + audio decoder + EnCodec) and needs its own class.
+  const lib = await loadTransformers();
+  const dir = modelDir('musicgen-small');
+  serveModelFiles(lib, 'musicgen-small/', fileMap('musicgen-small', [
+    ...COMMON_JSON,
+    'onnx/text_encoder_quantized.onnx',
+    'onnx/decoder_model_merged_quantized.onnx',
+    'onnx/encodec_decode_quantized.onnx',
+    'onnx/build_delay_pattern_mask_quantized.onnx',
+  ]));
+  void dir;
+
+  const cacheKey = 'musicgen:model';
+  let model = cache.get(cacheKey);
+  if (!model) {
+    const MG = (lib as unknown as {
+      MusicgenForConditionalGeneration: {
+        from_pretrained(id: string, o?: unknown): Promise<unknown>;
+      };
+    }).MusicgenForConditionalGeneration;
+    model = await MG.from_pretrained('musicgen-small', { dtype: 'q8', device: resolveDevice() });
+    cache.set(cacheKey, model);
+  }
+  const tokenizer = await (lib.AutoTokenizer as {
+    from_pretrained(id: string): Promise<(t: string) => Record<string, unknown>>;
+  }).from_pretrained('musicgen-small');
+
+  const inputs = tokenizer(prompt);
+  const generated = await (model as {
+    generate(o: Record<string, unknown>): Promise<{ data: Float32Array | number[] }>;
+  }).generate({
+    ...inputs,
+    max_new_tokens: opts.maxNewTokens,
+    guidance_scale: opts.guidance,
+    do_sample: true,
+  });
+
+  const raw = generated.data;
+  const samples = raw instanceof Float32Array ? raw : Float32Array.from(raw);
+  // MusicGen's EnCodec decoder emits 32 kHz. Reading it from the config
+  // rather than hardcoding would be better, but the config does not carry
+  // it; 32000 is documented by the model card and verified by the duration
+  // of the produced file.
+  return { samples, sampleRate: 32000 };
 }
 
 export interface Speech { samples: Float32Array; sampleRate: number }

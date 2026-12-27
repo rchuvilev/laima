@@ -92,6 +92,28 @@ describe('modality skills', () => {
     for (const d of dirs) expect(known.has(d), `"${d}" is not a modality pair`).toBe(true);
   });
 
+  test('EVERY pair an agent can run has a skill — no silent gaps', async () => {
+    // 🔴 This is the guard that matters. Adding an agent recipe for a new
+    // pair without writing its skill leaves the agent unguided, and the
+    // only symptom is a worse artifact — nothing fails, nothing warns.
+    const dirs = new Set((await readdir(join(ROOT, 'skills'), { withFileTypes: true }))
+      .filter((d) => d.isDirectory()).map((d) => d.name));
+    for (const engine of ['claude-code', 'codex']) {
+      for (const pair of agentModalities(engine)) {
+        expect(dirs.has(pair), `${engine} can run ${pair} but skills/${pair}/SKILL.md is missing`).toBe(true);
+      }
+    }
+  });
+
+  test('every skill has an EVAL.md stating what good looks like', async () => {
+    const dirs = (await readdir(join(ROOT, 'skills'), { withFileTypes: true }))
+      .filter((d) => d.isDirectory()).map((d) => d.name);
+    for (const d of dirs) {
+      const text = await readFile(join(ROOT, 'skills', d, 'EVAL.md'), 'utf8').catch(() => '');
+      expect(text.length, `skills/${d}/EVAL.md is missing or empty`).toBeGreaterThan(0);
+    }
+  });
+
   test('the text-to-text skill is actually found at run time', async () => {
     const r = await run([...base, '--modality', 'text-to-text', '--agent', 'claude',
       '--allow-candidate', '--prompt', 'Summarise.', '--format', 'jsonl']);
