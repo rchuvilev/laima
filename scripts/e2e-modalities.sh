@@ -17,6 +17,14 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RUNNER=${1:-"bun run $ROOT/src/cli/index.ts"}
+# PROFILE=fast  : skip the model-backed recipes (minutes each on CPU/WASM)
+# PROFILE=models: ONLY those
+# PROFILE=all   : everything (slow: measured >15 min and it wedged the device)
+PROFILE=${PROFILE:-fast}
+# ONLY=<recipe-id> probes a single recipe. The model-backed ones load 38-300 MB
+# of weights and take 30-170 s each; running them all in one pass exhausted
+# memory and made the device stop answering, so they are driven one at a time.
+ONLY=${ONLY:-}
 WORK=${WORK:-/tmp/laima-e2e}
 TIMEOUT=${TIMEOUT:-180}
 
@@ -52,6 +60,7 @@ printf -- '-------------------------------- -------------------------- ------ --
 
 probe() {
   recipe=$1; task=$2; input=$3; mode=$4; extra=$5
+  [ -z "$ONLY" ] || [ "$ONLY" = "$recipe" ] || return 0
   out="$WORK/out/$recipe"
   mkdir -p "$out"
   # shellcheck disable=SC2086
@@ -102,15 +111,21 @@ probe builtin-extract-text-plain  extract-text      "$WORK/text"  batch     ""
 probe builtin-data-analysis-csv   data-analysis     "$WORK/csv"   batch     ""
 
 # --- transformers.js (in-process models) ----------------------------------
+# These load 38-300 MB of ONNX weights and take 30-170 s EACH on this device.
+# Running all of them alongside the rest in one pass exhausted memory and made
+# the device stop answering, so they live behind a profile.
+if [ "$PROFILE" != "fast" ] || [ -n "$ONLY" ]; then
 probe transformers-js-text-embedding text-embedding "$WORK/text"  batch     ""
-probe transformers-js-semantic-query question-answering "$WORK/text" context \
-      "--prompt which_documents_mention_euro_amounts --context $WORK/ctx"
 probe transformers-js-asr         speech-recognition "$WORK/audio" batch    ""
 probe transformers-js-captioning  image-captioning  "$WORK/img"   batch     ""
 probe transformers-js-detection   object-detection  "$WORK/img"   batch     ""
 probe transformers-js-tts         text-to-speech    "$WORK/text"  batch     ""
+probe transformers-js-semantic-query question-answering "$WORK/text" context \
+      "--prompt which_documents_mention_euro_amounts --context $WORK/ctx"
+fi
 
 # --- native engines: expected to refuse, each for a named reason ----------
+if [ "$PROFILE" != "models" ] || [ -n "$ONLY" ]; then
 probe ffmpeg-audio-extract        audio-extract     "$WORK/video" batch     ""
 probe whisper-cpp-base            speech-recognition "$WORK/audio" batch    ""
 probe llama-cpp-text-generation   text-generation   "$WORK/text"  batch     ""
@@ -130,7 +145,10 @@ probe codex-summarization         summarization     "$WORK/text"  batch     ""
 probe codex-text-generation       text-generation   "$WORK/text"  batch     ""
 probe codex-translation           translation       "$WORK/text"  batch     ""
 
+fi
+
 echo
+echo "profile: $PROFILE"
 echo "ran: $PASS   refused-as-expected: $EXPECTED_FAIL   UNEXPECTED: $UNEXPECTED"
 [ "$UNEXPECTED" = 0 ] || echo "FAILURE: $UNEXPECTED recipe(s) behaved outside the documented contract"
 [ "$UNEXPECTED" = 0 ]
