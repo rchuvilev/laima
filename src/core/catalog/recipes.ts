@@ -718,6 +718,32 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     },
   },
   {
+    id: 'pdftotext-extract', title: 'PDF text extraction (poppler pdftotext)',
+    taskId: 'extract-text', modalityId: 'document-to-text',
+    engineId: 'native-text', engineVersion: '>=22',
+    license: 'GPL-2.0',
+    notes: '🔴 FIXES A REAL DEFECT: builtin-extract-text-plain read a PDF as a text file and wrote 6739 bytes of %PDF-1.4 header and font data while exiting 0 — document-to-text was marked verified on that. pdftotext -layout returns the actual sentence and preserves columns.',
+    minMemoryBytes: 128 * MIB, minDiskBytes: 8 * MIB,
+    parameters: {
+      type: 'object',
+      properties: { layout: { type: 'boolean', title: 'Preserve column layout', default: true } },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: 'tesseract-ocr', title: 'OCR (tesseract, 66 languages)',
+    taskId: 'ocr', modalityId: 'image-to-text',
+    engineId: 'native-text', engineVersion: '>=5',
+    license: 'Apache-2.0',
+    notes: 'The only other ocr recipe needs llama-cpp-mtmd, which has no binary here. MEASURED by ragana: tesseract reads Russian and English text exactly in 0.6 s; Florence-2, a vision-language model, produced garbage on Russian and errors on English at 86-92 s — ~140x slower AND wrong. A VLM describes an image; it does not read one. Use image captioning when the image has no text.',
+    minMemoryBytes: 256 * MIB, minDiskBytes: 8 * MIB,
+    parameters: {
+      type: 'object',
+      properties: { languages: { type: 'string', title: 'Tesseract language codes, e.g. rus+eng', default: 'eng' } },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'transformers-js-audio-classification', title: 'Audio classification (AST, AudioSet 527 classes)',
     taskId: 'audio-classification', modalityId: 'audio-to-json',
     engineId: 'transformers-js', engineVersion: 'candidate',

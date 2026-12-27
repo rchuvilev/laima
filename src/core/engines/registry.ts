@@ -19,3 +19,4 @@ import './ffmpeg.ts';
 import './bun-script.ts';
 import './agent.ts';
 import './transformers-adapter.ts';
+import './native-text.ts';

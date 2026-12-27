@@ -137,6 +137,18 @@ export const ENGINES: Engine[] = [
     homepage: 'https://github.com/nihui/rife-ncnn-vulkan',
   },
   {
+    /**
+     * pdftotext + tesseract. Adopted from ragana, which measured a VLM
+     * against tesseract for OCR: tesseract was exact in 0.6 s where
+     * Florence-2 produced garbage in 91.7 s. No model competes here.
+     */
+    id: 'native-text',
+    title: 'Document text tools (poppler-utils, tesseract)',
+    kind: 'native-cli',
+    license: 'GPL-2.0 (poppler); Apache-2.0 (tesseract)',
+    homepage: 'https://tesseract-ocr.github.io/',
+  },
+  {
     id: 'transformers-js',
     title: 'Transformers.js / ONNX Runtime (JS worker)',
     kind: 'js-worker',
