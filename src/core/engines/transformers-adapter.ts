@@ -31,6 +31,10 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-detection': 'detr-resnet-50',
   'transformers-js-tts': 'mms-tts-eng',
   'transformers-js-upscale': 'swin2SR-classical-sr-x2-64',
+  'transformers-js-video-transcription': 'whisper-base',
+  'transformers-js-image-classification': 'vit-base-patch16-224',
+  'transformers-js-zero-shot-image': 'clip-vit-base-patch32',
+  'transformers-js-image-embedding': 'clip-vit-base-patch32',
 };
 
 export const transformersAdapter: Adapter = {
@@ -86,6 +90,10 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-detection': return runDetection(ctx);
       case 'transformers-js-tts': return runTts(ctx);
       case 'transformers-js-upscale': return runUpscale(ctx);
+      case 'transformers-js-video-transcription': return runAsr(ctx);
+      case 'transformers-js-image-classification': return runClassify(ctx);
+      case 'transformers-js-zero-shot-image': return runZeroShot(ctx);
+      case 'transformers-js-image-embedding': return runImageEmbed(ctx);
       default:
         throw new LaimaError('E_UNAVAILABLE',
           `recipe "${ctx.recipe.id}" has no implementation in the transformers-js adapter`);
@@ -149,6 +157,41 @@ async function runUpscale(ctx: ExecuteContext): Promise<void> {
     await writePng(r.data, r.width, r.height,
       join(ctx.stagingDir, outName(f.relativePath, '.upscaled.png')));
   }
+}
+
+async function runClassify(ctx: ExecuteContext): Promise<void> {
+  const { classifyImage } = await import('./transformers-tasks.ts');
+  const topK = clampInt(ctx.parameters.topK, 1, 100, 5);
+  for (const f of ctx.files) {
+    const labels = await classifyImage(f.absolutePath, topK);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.labels.json')),
+      JSON.stringify({ source: f.relativePath, labels }, null, 2));
+  }
+}
+
+async function runZeroShot(ctx: ExecuteContext): Promise<void> {
+  const { classifyImageWithPrompt } = await import('./transformers-tasks.ts');
+  const labels = (ctx.instructions ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (labels.length === 0) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'this recipe takes its labels from the prompt', {
+      hint: 'e.g. --prompt "a house, a cat, a car"',
+    });
+  }
+  for (const f of ctx.files) {
+    const scored = await classifyImageWithPrompt(f.absolutePath, labels);
+    await writeOut(join(ctx.stagingDir, outName(f.relativePath, '.labels.json')),
+      JSON.stringify({ source: f.relativePath, candidates: labels, labels: scored }, null, 2));
+  }
+}
+
+async function runImageEmbed(ctx: ExecuteContext): Promise<void> {
+  const { embedImage } = await import('./transformers-tasks.ts');
+  const records = [];
+  for (const f of ctx.files) {
+    const vector = await embedImage(f.absolutePath);
+    records.push({ path: f.relativePath, dims: vector.length, vector });
+  }
+  await writeOut(join(ctx.stagingDir, 'embeddings.json'), JSON.stringify(records, null, 2));
 }
 
 /** Embeds every input file and writes one vector record per file. */

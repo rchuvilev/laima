@@ -216,6 +216,18 @@ async function loadImage(path: string, size?: { width: number; height: number })
   return new RawImage(new Uint8ClampedArray(rgb.buffer.slice(rgb.byteOffset, rgb.byteOffset + expected)), width, height, 3);
 }
 
+/**
+ * Video transcription: the audio track through ASR.
+ *
+ * Nothing new is needed — decodeAudio already accepts any container ffmpeg
+ * can open, so a video is just an audio source. This pair was listed as
+ * having NO recipe while both halves existed, which is the kind of gap a
+ * composition closes for free.
+ */
+export async function transcribeVideo(path: string): Promise<{ text: string; segments: AsrSegment[] }> {
+  return transcribe(path);
+}
+
 export interface Detection {
   label: string;
   score: number;
@@ -332,6 +344,51 @@ async function writeProcessBytes(argv: string[], input: Uint8Array): Promise<voi
     child.stdin.write(Buffer.from(input));
     child.stdin.end();
   });
+}
+
+export interface Labelled { label: string; score: number }
+
+/** Image classification (image-to-json): ViT over ImageNet-1k. */
+export async function classifyImage(path: string, topK = 5): Promise<Labelled[]> {
+  const pipe = await pipelineFor('image-classification', 'vit-base-patch16-224', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown, o?: Record<string, unknown>) => Promise<Labelled[]>;
+  const image = await loadImage(path, { width: 224, height: 224 });
+  const out = await pipe(image, { top_k: topK });
+  return out.map((r) => ({ label: r.label, score: Number(r.score.toFixed(4)) }));
+}
+
+/**
+ * Zero-shot image classification: THE PROMPT DECIDES THE LABELS.
+ *
+ * This is the image analogue of the semantic query over text — the caller
+ * supplies candidate labels in the prompt instead of being limited to a fixed
+ * class list, which is what makes "modality + prompt" meaningful for images.
+ */
+export async function classifyImageWithPrompt(
+  path: string, labels: string[],
+): Promise<Labelled[]> {
+  if (labels.length === 0) {
+    throw new LaimaError('E_INVALID_ARGUMENT', 'zero-shot classification needs candidate labels', {
+      hint: 'Pass them in the prompt, comma separated: --prompt "a cat, a dog, a house"',
+    });
+  }
+  const pipe = await pipelineFor('zero-shot-image-classification', 'clip-vit-base-patch32', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown, l: string[]) => Promise<Labelled[]>;
+  const image = await loadImage(path, { width: 224, height: 224 });
+  const out = await pipe(image, labels);
+  return out.map((r) => ({ label: r.label, score: Number(r.score.toFixed(4)) }));
+}
+
+/** Image embeddings (image-to-embedding) via CLIP's vision tower. */
+export async function embedImage(path: string): Promise<number[]> {
+  const pipe = await pipelineFor('image-feature-extraction', 'clip-vit-base-patch32', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown) => Promise<{ tolist(): number[][] }>;
+  const image = await loadImage(path, { width: 224, height: 224 });
+  const out = await pipe(image);
+  return out.tolist()[0]!;
 }
 
 export interface Speech { samples: Float32Array; sampleRate: number }
