@@ -31,6 +31,8 @@ const MODEL_BY_RECIPE: Record<string, string> = {
   'transformers-js-detection': 'detr-resnet-50',
   'transformers-js-tts': 'mms-tts-eng',
   'transformers-js-upscale': 'swin2SR-classical-sr-x2-64',
+  'transformers-js-segmentation': 'segformer-b0-ade',
+  'transformers-js-depth': 'depth-anything-small',
   'transformers-js-video-transcription': 'whisper-base',
   'transformers-js-image-classification': 'vit-base-patch16-224',
   'transformers-js-zero-shot-image': 'clip-vit-base-patch32',
@@ -90,6 +92,8 @@ export const transformersAdapter: Adapter = {
       case 'transformers-js-detection': return runDetection(ctx);
       case 'transformers-js-tts': return runTts(ctx);
       case 'transformers-js-upscale': return runUpscale(ctx);
+      case 'transformers-js-segmentation': return runSegmentation(ctx);
+      case 'transformers-js-depth': return runDepth(ctx);
       case 'transformers-js-video-transcription': return runAsr(ctx);
       case 'transformers-js-image-classification': return runClassify(ctx);
       case 'transformers-js-zero-shot-image': return runZeroShot(ctx);
@@ -192,6 +196,25 @@ async function runImageEmbed(ctx: ExecuteContext): Promise<void> {
     records.push({ path: f.relativePath, dims: vector.length, vector });
   }
   await writeOut(join(ctx.stagingDir, 'embeddings.json'), JSON.stringify(records, null, 2));
+}
+
+async function runSegmentation(ctx: ExecuteContext): Promise<void> {
+  const { segmentImage } = await import('./transformers-tasks.ts');
+  for (const f of ctx.files) {
+    const base = outName(f.relativePath, '');
+    const segments = await segmentImage(f.absolutePath, ctx.stagingDir, base);
+    await writeOut(join(ctx.stagingDir, `${base}.segments.json`),
+      JSON.stringify({ source: f.relativePath, count: segments.length, segments }, null, 2));
+  }
+}
+
+async function runDepth(ctx: ExecuteContext): Promise<void> {
+  const { estimateDepth, writePng } = await import('./transformers-tasks.ts');
+  for (const f of ctx.files) {
+    const d = await estimateDepth(f.absolutePath);
+    await writePng(d.data, d.width, d.height,
+      join(ctx.stagingDir, outName(f.relativePath, '.depth.png')));
+  }
 }
 
 /** Embeds every input file and writes one vector record per file. */

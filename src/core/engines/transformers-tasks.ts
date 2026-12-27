@@ -306,13 +306,16 @@ export async function writePng(
   data: Uint8ClampedArray, width: number, height: number, dest: string,
 ): Promise<void> {
   const channels = data.length / (width * height);
-  if (channels !== 3 && channels !== 4) {
+  // Masks and depth maps are single-channel; captions/upscales are rgb(a).
+  // gray is a real ffmpeg pix_fmt, so a 1-channel buffer needs no expansion.
+  const fmt = channels === 4 ? 'rgba' : channels === 3 ? 'rgb24' : channels === 1 ? 'gray' : null;
+  if (!fmt) {
     throw new LaimaError('E_EXECUTION_FAILED',
       `unexpected channel count ${channels} for ${width}x${height}`);
   }
   await writeProcessBytes([
     'ffmpeg', '-v', 'error', '-y',
-    '-f', 'rawvideo', '-pix_fmt', channels === 4 ? 'rgba' : 'rgb24',
+    '-f', 'rawvideo', '-pix_fmt', fmt,
     '-s', `${width}x${height}`, '-i', 'pipe:0', dest,
   ], new Uint8Array(data.buffer, data.byteOffset, data.length));
 }
@@ -389,6 +392,56 @@ export async function embedImage(path: string): Promise<number[]> {
   const image = await loadImage(path, { width: 224, height: 224 });
   const out = await pipe(image);
   return out.tolist()[0]!;
+}
+
+export interface Segment { label: string; score: number; maskPixels: number }
+
+/**
+ * Semantic segmentation (image-to-mask): SegFormer over ADE20k.
+ *
+ * Returns one PNG mask per detected class plus a summary. The mask is written
+ * through the same ffmpeg path as every other image here, so a caller can
+ * open it without laima owning an encoder.
+ */
+export async function segmentImage(path: string, stagingDir: string, baseName: string): Promise<Segment[]> {
+  const pipe = await pipelineFor('image-segmentation', 'segformer-b0-ade', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown) => Promise<{
+    label: string; score: number | null; mask: { data: Uint8ClampedArray; width: number; height: number };
+  }[]>;
+  const image = await loadImage(path, { width: 512, height: 512 });
+  const out = await pipe(image);
+
+  const summary: Segment[] = [];
+  for (const seg of out) {
+    let on = 0;
+    for (const v of seg.mask.data) if (v > 0) on++;
+    summary.push({
+      label: seg.label,
+      // score is null for semantic (non-instance) segmentation; reporting 0
+      // would read as "certainly not", which is a different claim.
+      score: seg.score ?? -1,
+      maskPixels: on,
+    });
+    const safe = seg.label.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+    await writePng(seg.mask.data, seg.mask.width, seg.mask.height,
+      join(stagingDir, `${baseName}.${safe}.mask.png`));
+  }
+  return summary;
+}
+
+/** Depth estimation (image-to-image): a normalised depth map as a PNG. */
+export async function estimateDepth(path: string): Promise<{
+  data: Uint8ClampedArray; width: number; height: number;
+}> {
+  const pipe = await pipelineFor('depth-estimation', 'depth-anything-small', [
+    'onnx/model_quantized.onnx',
+  ]) as (i: unknown) => Promise<{
+    depth: { data: Uint8ClampedArray; width: number; height: number };
+  }>;
+  const image = await loadImage(path, { width: 518, height: 518 });
+  const out = await pipe(image);
+  return out.depth;
 }
 
 export interface Speech { samples: Float32Array; sampleRate: number }
