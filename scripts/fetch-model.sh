@@ -32,13 +32,20 @@ for f in "$@"; do
     rm -f "$out.part"
     exit 3
   fi
-  # A 404 page is a valid HTTP response; size is the cheapest sanity check
-  # that distinguishes a model file from an error document.
+  # A 404 page is a valid HTTP response, so the content is checked rather
+  # than the size.
+  # 🔴 A size floor was the first attempt and it was WRONG: Kokoro-82M ships a
+  # legitimate 44-byte config.json, and a 100-byte threshold rejected a
+  # perfectly good model. What actually distinguishes an error is that it is
+  # HTML or a JSON error body — so that is what is tested.
   size=$(wc -c < "$out.part")
-  if [ "$size" -lt 100 ]; then
-    echo "!! $f is only $size B — probably an error page, not a weight" >&2
-    rm -f "$out.part"
-    exit 3
+  if [ "$size" = 0 ]; then
+    echo "!! $f is empty" >&2
+    rm -f "$out.part"; exit 3
+  fi
+  if head -c 200 "$out.part" | grep -qiE '<!doctype html|<html|"error":'; then
+    echo "!! $f looks like an error page, not a weight" >&2
+    rm -f "$out.part"; exit 3
   fi
   mv "$out.part" "$out"
   echo "ok     $f ($size B)"
