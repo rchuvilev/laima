@@ -26,7 +26,7 @@ import { uiCommand } from './commands/ui.ts';
 // published 1.0.0 reported "laima 0.1.0" because this constant was never
 // touched, and a version string that lies is worse than none when someone
 // is reporting a bug.
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 export function buildRouter(): Router {
   return new Router().register(

@@ -1,6 +1,6 @@
 {
   "name": "laima-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "description": "Local-first, filesystem-native multimodal AI automation studio. CLI-first, with an optional desktop GUI.",
   "license": "MIT",
