@@ -147,6 +147,19 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
       details: { recipeId: recipe.id, adapterId: recipe.adapterId, engineId: recipe.engineId },
     });
   }
+  // Announce the cost BEFORE the work starts. A 730 s upscale that gives no
+  // warning is indistinguishable from a hang.
+  {
+    const { estimateSeconds, humanDuration } = await import('./estimate.ts');
+    const eta = await estimateSeconds(recipe.id, scan.files.length);
+    if (eta !== null && eta > 5) {
+      emitter.emit('log', {
+        level: 'info',
+        message: `estimated ${humanDuration(eta)} for ${scan.files.length} file(s) — calibrated from previous runs on this machine`,
+      });
+    }
+  }
+
   const probe = await adapter.probe();
   const { fingerprint } = await computeFingerprint({
     step, recipe,
@@ -287,6 +300,12 @@ export async function runStep(opts: RunStepOptions): Promise<RunStepResult> {
         // of number that goes stale without anyone noticing.
         durationMs: Date.now() - Date.parse(run.startedAt),
       };
+      // Feed the real duration back, so the estimate stops lying after the
+      // first few runs on this machine.
+      {
+        const { recordObservation } = await import('./estimate.ts');
+        await recordObservation(recipe.id, scan.files.length, run.durationMs ?? 0);
+      }
       await writeRun(layout, run);
       await writeManifest(outputDir, run);
       emitter.emit('run.completed', { artifacts: published.length, outputDirectory: outputDir });

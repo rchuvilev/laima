@@ -105,6 +105,14 @@ function formatEventText(event: LaimaEvent): string {
         ? `  ${String(d.done)} ${String(d.unit)} (total unknown)`
         : `  ${String(d.done)}/${String(d.total)} ${String(d.unit)}`;
     case 'inference.started': return `  inference started (${String(d.files)} file(s))`;
+    // 🔴 'log' fell through to the default and printed the literal word
+    // "log", dropping the message — which is how the cost warning for an
+    // agent run and the ETA for a 12-minute upscale both reached nobody.
+    case 'log': {
+      const level = String(d.level ?? 'info');
+      const mark = level === 'warn' ? '!' : level === 'error' ? 'x' : '-';
+      return `  ${mark} ${String(d.message ?? '')}`;
+    }
     default: return `  ${event.event}`;
   }
 }
