@@ -227,23 +227,79 @@ export const doctor: CommandDef = {
     const verified = recipes.filter(isVerified);
     const runnable = verified.filter((r) => engines.find((e) => e.engineId === r.engineId)?.available);
 
-    const findings: { level: 'ok' | 'warn' | 'blocked'; message: string }[] = [];
-    findings.push({ level: 'ok', message: `${recipes.length} recipe(s) in the catalog; ${verified.length} carry qualification evidence` });
+    // 🔴 A finding carries EVIDENCE and a FIX, after ml-studio's diagnostic
+    // rule that each one must name "a number the user can check themselves".
+    // The previous version emitted 71 WARN lines, 2 OK and ZERO actions —
+    // measured — so the two things actually fixable here were buried among
+    // sixty notes about engines nobody asked for.
+    const findings: {
+      level: 'ok' | 'warn' | 'blocked'; message: string; fix?: string;
+    }[] = [];
+
+    findings.push({
+      level: 'ok',
+      message: `${recipes.length} recipe(s) in the catalog; ${verified.length} carry qualification evidence`,
+    });
     findings.push({
       level: runnable.length > 0 ? 'ok' : 'blocked',
       message: `${runnable.length} recipe(s) are runnable right now on this machine`,
+      ...(runnable.length === 0 ? { fix: 'sh scripts/provision-transformers.sh' } : {}),
     });
-    for (const e of engines.filter((x) => !x.available)) {
-      findings.push({ level: 'warn', message: `engine "${e.engineId}" unavailable: ${e.reason}` });
+
+    // What the engine will actually use, since it decides every timing.
+    findings.push({
+      level: 'ok',
+      message: `inference device: ${profile.runtimes.inference ?? 'unknown'}`,
+    });
+
+    // --- things the user can fix, named individually -----------------------
+    const { runtimePresent, weightsPresent } = await import('../../core/engines/transformers.ts');
+    if (!runtimePresent()) {
+      findings.push({
+        level: 'blocked',
+        message: 'the transformers.js runtime is not provisioned, so every model recipe is unavailable',
+        fix: 'sh scripts/provision-transformers.sh',
+      });
+    } else {
+      const wanted = [...new Set(recipes
+        .filter((r) => r.engineId === 'transformers-js' && r.modelVariantId)
+        .map((r) => r.modelVariantId!))];
+      const missing = wanted.filter((m) => !weightsPresent(m));
+      if (missing.length > 0) {
+        findings.push({
+          level: 'warn',
+          message: `${wanted.length - missing.length} of ${wanted.length} model(s) installed; missing: ${missing.join(', ')}`,
+          fix: `sh scripts/fetch-model.sh <hf-repo> ${missing[0]} <files...>`,
+        });
+      } else {
+        findings.push({ level: 'ok', message: `all ${wanted.length} referenced model(s) installed` });
+      }
     }
-    for (const r of recipes.filter((x) => !isVerified(x))) {
+
+    // --- noise, summarised rather than enumerated --------------------------
+    // Sixty lines saying "this native binary is absent" is not diagnosis.
+    // The count plus the names is the same information in one line.
+    const absent = engines.filter((x) => !x.available);
+    if (absent.length > 0) {
       findings.push({
         level: 'warn',
-        message: `recipe "${r.id}" is CANDIDATE: ${r.qualification[0]?.notes ?? 'no evidence recorded'}`,
+        message: `${absent.length} native engine(s) absent: ${absent.map((e) => e.engineId).join(', ')}`,
+        fix: 'install only the one a recipe you want actually needs; `laima recipe list` shows which',
+      });
+    }
+    const candidates = recipes.filter((x) => !isVerified(x));
+    if (candidates.length > 0) {
+      findings.push({
+        level: 'warn',
+        message: `${candidates.length} recipe(s) are CANDIDATE (declared, no qualification evidence here); run with --allow-candidate`,
+        fix: 'laima recipe list --verified-only   # what is proven on this machine',
       });
     }
     if (profile.unknown.length > 0) {
-      findings.push({ level: 'warn', message: `could not measure: ${profile.unknown.join(', ')} — these are reported as unknown, not assumed compatible` });
+      findings.push({
+        level: 'warn',
+        message: `could not measure: ${profile.unknown.join(', ')} — reported as unknown, never assumed compatible`,
+      });
     }
 
     ctx.out.result('doctor', {
@@ -253,7 +309,10 @@ export const doctor: CommandDef = {
       runnableRecipes: runnable.map((r) => r.id),
       findings,
     }, {
-      text: () => findings.map((f) => `[${f.level.toUpperCase().padEnd(7)}] ${f.message}`).join('\n'),
+      text: () => findings.map((f) => [
+        `[${f.level.toUpperCase().padEnd(7)}] ${f.message}`,
+        ...(f.fix ? [`           fix: ${f.fix}`] : []),
+      ].join('\n')).join('\n'),
     });
   },
 };
