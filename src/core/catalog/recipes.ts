@@ -806,6 +806,30 @@ const CANDIDATE_SPECS: CandidateSpec[] = [
     minMemoryBytes: 512 * MIB, minDiskBytes: 16 * MIB,
   },
   {
+    /**
+     * The cheap rung of the motion ladder, adopted from
+     * ai-mentat-local-studio. image-to-video was marked "no recipe" while
+     * ffmpeg — already declared, already installed — could do this the whole
+     * time. Not a missing model: a missing rung.
+     */
+    id: 'ffmpeg-kenburns', title: 'Ken Burns: pan and zoom a still into a clip',
+    taskId: 'image-to-video', modalityId: 'image-to-video',
+    engineId: 'ffmpeg', engineVersion: '>=6',
+    license: 'LGPL/GPL depending on the ffmpeg build',
+    notes: 'image-to-video had NO recipe. MEASURED: a 384x384 still becomes 6 s of h264 at 8 fps in under a second — no weights, no download. 🔴 NOT real motion: the camera moves, the scene does not. Generated motion needs AnimateDiff/Wan/LTX, which are the upper rungs of the ladder and are not installed; LTX alone is 27.5 GB.',
+    minMemoryBytes: 256 * MIB, minDiskBytes: 16 * MIB,
+    parameters: {
+      type: 'object',
+      properties: {
+        seconds: { type: 'number', title: 'Clip length', default: 6, minimum: 1, maximum: 60 },
+        fps: { type: 'integer', title: 'Frames per second', default: 8, minimum: 1, maximum: 60 },
+        size: { type: 'integer', title: 'Output edge in pixels', default: 512, minimum: 64, maximum: 2048 },
+        direction: { type: 'string', title: 'Zoom direction', default: 'in', enum: ['in', 'out'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     id: 'builtin-forecast-timeseries', title: 'Trend forecast and anomaly detection',
     taskId: 'forecasting', modalityId: 'timeseries-to-json',
     engineId: 'builtin', engineVersion: '1.0.0',

@@ -51,6 +51,12 @@ export const ffmpegAdapter: Adapter = {
     // audio-to-audio: ffmpeg's own filters, no model involved. afftdn is a
     // real spectral denoiser, so this is a genuine enhancement rather than a
     // placeholder that copies the file.
+    if (ctx.recipe.id === 'ffmpeg-kenburns') {
+      const { runKenBurns } = await import('./motion.ts');
+      await runKenBurns(ctx);
+      return;
+    }
+
     if (ctx.recipe.id === 'ffmpeg-audio-denoise') {
       for (const f of ctx.files) {
         const out = join(ctx.stagingDir, `${basename(f.relativePath, extname(f.relativePath))}.denoised.wav`);
